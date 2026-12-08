@@ -133,14 +133,68 @@ def _group_items(rows, parent_doctype, *, lot=None):
 				detail.setdefault("rate", flt(detail.get("rate")))
 				detail.setdefault("comments", item_comments)
 				item["secondary_uom"] = item.get("secondary_uom") or detail.get("secondary_uom") or ""
-			item["total_secondary_qty"] = get_secondary_qty(item)
+			set_secondary_print_text(item)
 		group["lot"] = group_lot
 	return groups
 
 
+def set_secondary_print_text(item):
+	"""Each size cell's and the row's secondary quantities as print text, every UOM on its own."""
+	cells = (item.get("values") or {}).values()
+	for detail in cells:
+		totals = get_secondary_totals([detail], item)
+		detail["secondary_text"] = format_secondary_totals(totals) if totals else ""
+	item["secondary_totals"] = get_secondary_totals(cells, item)
+	item["total_secondary_text"] = format_secondary_totals(item["secondary_totals"])
+	item["total_secondary_qty"] = get_secondary_qty(item)
+	return item
+
+
 def get_secondary_qty(item):
-	"""Sum of an item row's secondary quantity across its size cells."""
-	return sum(flt(detail.get("secondary_qty")) for detail in (item.get("values") or {}).values())
+	"""Sum of an item row's secondary quantity across its size cells, in any UOM; only says whether there is one."""
+	return sum((item.get("secondary_totals") or {}).values()) or sum(
+		flt(detail.get("secondary_qty")) for detail in (item.get("values") or {}).values()
+	)
+
+
+def get_secondary_totals(cells, item=None):
+	"""{UOM: qty} over the cells, reading every secondary UOM each cell holds; zero UOMs are left out."""
+	from yrp.stock.secondary_uom import get_stored_secondary_quantities
+
+	totals = OrderedDict()
+	for cell in cells:
+		entries = get_stored_secondary_quantities(cell)
+		uom = cell.get("secondary_uom") or (item or {}).get("secondary_uom")
+		if not entries and uom:
+			entries = [{"uom": uom, "qty": flt(cell.get("secondary_qty"))}]
+		for entry in entries:
+			if flt(entry["qty"]):
+				totals[entry["uom"]] = totals.get(entry["uom"], 0) + flt(entry["qty"])
+	return totals
+
+
+def add_secondary_totals(target, totals):
+	for uom, qty in (totals or {}).items():
+		target[uom] = target.get(uom, 0) + flt(qty)
+	return target
+
+
+def format_secondary_totals(totals):
+	"""'Roll: 3, Bag: 1' for the print, like the Standard print and Stock Balance; '-' when nothing is left."""
+	return ", ".join(f"{uom}: {flt(qty, 3):g}" for uom, qty in (totals or {}).items() if flt(qty, 3)) or "-"
+
+
+def get_document_secondary_text(doc, table="items"):
+	"""A document's secondary quantities over all rows of a table, each UOM totalled on its own."""
+	return format_secondary_totals(get_secondary_totals(doc.get(table) or []))
+
+
+def get_secondary_total_text(items):
+	"""A print table's footer: each secondary UOM totalled on its own, never added across UOMs."""
+	totals = OrderedDict()
+	for item in items or []:
+		add_secondary_totals(totals, item.get("secondary_totals"))
+	return format_secondary_totals(totals)
 
 
 def fetch_stock_entry_items(items, ipd=None):
@@ -528,10 +582,21 @@ def merge_received_types(items, type_positions=None):
 				"type_positions": {},
 				"type_comments": {},
 				"type_secondary_qty": {},
+				"type_secondary_totals": {},
+				"secondary_totals": OrderedDict(),
 			},
 		)
+		item_totals = item.get("secondary_totals")
+		if item_totals is None:
+			item_totals = get_secondary_totals((item.get("values") or {}).values(), item)
 		secondary_qty = target["type_secondary_qty"]
-		secondary_qty[received_type] = secondary_qty.get(received_type, 0.0) + get_secondary_qty(item)
+		secondary_qty[received_type] = secondary_qty.get(received_type, 0.0) + (
+			sum(item_totals.values()) or get_secondary_qty(item)
+		)
+		add_secondary_totals(
+			target["type_secondary_totals"].setdefault(received_type, OrderedDict()), item_totals
+		)
+		add_secondary_totals(target["secondary_totals"], item_totals)
 		position = type_positions.get((str(item.get("row_index") or ""), received_type), len(type_positions))
 		if received_type not in target["types"]:
 			target["types"].append(received_type)
@@ -548,9 +613,18 @@ def merge_received_types(items, type_positions=None):
 				cell["types"][received_type] = cell["types"].get(received_type, 0.0) + flt(
 					detail.get("received")
 				)
+			add_secondary_totals(
+				cell.setdefault("type_secondary_totals", {}).setdefault(received_type, OrderedDict()),
+				get_secondary_totals([detail], item),
+			)
 	for target in merged.values():
 		positions = target.pop("type_positions")
 		target["total_secondary_qty"] = sum(target["type_secondary_qty"].values())
+		target["total_secondary_text"] = format_secondary_totals(target["secondary_totals"])
+		target["type_secondary_text"] = {
+			received_type: format_secondary_totals(totals)
+			for received_type, totals in target["type_secondary_totals"].items()
+		}
 		target["types"].sort(key=positions.get)
 		target["type_comments"] = {
 			received_type: "\n".join(comments) for received_type, comments in target["type_comments"].items()
@@ -558,6 +632,11 @@ def merge_received_types(items, type_positions=None):
 		for cell in target["values"].values():
 			cell["types"] = {
 				received_type: cell["types"].get(received_type, 0.0) for received_type in target["types"]
+			}
+			cell["type_secondary_text"] = {
+				received_type: format_secondary_totals(totals)
+				for received_type, totals in cell.pop("type_secondary_totals", {}).items()
+				if totals
 			}
 	return list(merged.values())
 
@@ -677,7 +756,11 @@ def set_attribute_display_values(doc):
 
 def get_dc_grn_letter_head(doc):
 	"""The DC's own letter head, else MRP's DC/GRN letter head, which F15 stamped on submit."""
-	return doc.get("letter_head") or frappe.db.get_single_value("SD YRP MRP Settings", "dc_grn_letter_head") or ""
+	return (
+		doc.get("letter_head")
+		or frappe.db.get_single_value("SD YRP MRP Settings", "dc_grn_letter_head")
+		or ""
+	)
 
 
 MRP_ADDRESS_TEMPLATE = (

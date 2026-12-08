@@ -2,9 +2,10 @@
 # For license information, please see license.txt
 
 from frappe.model.document import Document
+from yrp.stock.secondary_uom import SecondaryQuantitiesRow
 
 
-class SDYRPLotTransferItem(Document):
+class SDYRPLotTransferItem(SecondaryQuantitiesRow, Document):
 	pass
 
 

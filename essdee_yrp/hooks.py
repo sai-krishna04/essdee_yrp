@@ -369,6 +369,8 @@ jinja = {
 		"essdee_yrp.work_order_cloth_print.get_work_order_cloth_program",
 		"essdee_yrp.bulk_work_order.prints.get_bulk_challan_print",
 		"essdee_yrp.print_helpers.get_grn_structure",
+		"essdee_yrp.print_helpers.get_secondary_total_text",
+		"essdee_yrp.print_helpers.get_document_secondary_text",
 		"essdee_yrp.print_helpers.fetch_order_item_details",
 		"essdee_yrp.print_helpers.fetch_item_details",
 		"essdee_yrp.print_helpers.check_key_value_in_dict_or_list_of_dict",

@@ -1189,6 +1189,8 @@ def aggregate_packing_grn_rows_for_ui(rows):
 	added for the submitted matrix so repeated source allocations cannot overwrite
 	one another in ``group_items_for_ui``.
 	"""
+	from yrp.stock.secondary_uom import add_secondary_quantities
+
 	normalized = normalize_cutting_grn_row_indexes(rows)
 	groups = {}
 	ordered_keys = []
@@ -1198,7 +1200,6 @@ def aggregate_packing_grn_rows_for_ui(rows):
 		"amount",
 		"pending_quantity",
 		"max_receivable_quantity",
-		"secondary_qty",
 	)
 	for source in normalized:
 		key = (
@@ -1215,6 +1216,8 @@ def aggregate_packing_grn_rows_for_ui(rows):
 			for fieldname in sum_fields:
 				groups[key][fieldname] = 0
 			ordered_keys.append(key)
+		else:
+			add_secondary_quantities(groups[key], source)
 		target = groups[key]
 		for fieldname in sum_fields:
 			target[fieldname] = flt(target.get(fieldname)) + flt(source.get(fieldname))

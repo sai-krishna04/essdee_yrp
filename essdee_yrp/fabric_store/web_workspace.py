@@ -18,6 +18,7 @@ from yrp.stock.save_stock_items import (
 	group_items_for_ui,
 	ungroup_items_from_ui,
 )
+from yrp.stock.secondary_uom import clean_secondary_quantities
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 	get_return_delivery_items,
 	make_dc_completion,
@@ -869,6 +870,8 @@ def _set_transit_receipt_items(doc, item_details, source_name, mapped=None):
 		row.qty = quantity
 		if "secondary_qty" in requested:
 			row.secondary_qty = requested["secondary_qty"]
+		if requested.get("secondary_quantities"):
+			row.secondary_quantities = clean_secondary_quantities(requested["secondary_quantities"])
 		items.append(row.as_dict())
 	if not items:
 		frappe.throw(_("Add at least one receiving Item."))

@@ -1076,7 +1076,8 @@ def _applicable_item_schema(schema, attributes):
 	return primary, primary_values, default_uom
 
 
-def _normalize_value_cells(operation, entry, primary, primary_values, secondary_uom=None):
+def _normalize_value_cells(operation, entry, primary, primary_values, secondary_uoms=()):
+	"""secondary_uoms: the UOMs a cell may record, first used when the browser sends another."""
 	values = entry.get("values") or {}
 	if not isinstance(values, dict) or not values:
 		frappe.throw(_("At least one quantity value is required for Item {0}.").format(entry.get("name")))
@@ -1100,8 +1101,9 @@ def _normalize_value_cells(operation, entry, primary, primary_values, secondary_
 			cell["secondary_qty"] = _as_non_negative_number(
 				source.get("secondary_qty"), _("Secondary Quantity")
 			)
-			if secondary_uom:
-				cell["secondary_uom"] = secondary_uom
+			if secondary_uoms:
+				chosen = source.get("secondary_uom")
+				cell["secondary_uom"] = chosen if chosen in secondary_uoms else secondary_uoms[0]
 		normalized[key] = cell
 	if operation != "stock_reconciliation" and not positive_qty:
 		frappe.throw(_("Quantity must be greater than zero for Item {0}.").format(entry.get("name")))
@@ -1140,9 +1142,13 @@ def _normalize_stock_item_details(plan, context, operation, item_details):
 				)
 			attributes = dict(entry.get("attributes") or {})
 			primary, primary_values, default_uom = _applicable_item_schema(schema, attributes)
-			values = _normalize_value_cells(
-				operation, entry, primary, primary_values, schema.get("secondary_uom")
-			)
+			from yrp.stock.save_stock_items import get_stage_secondary_rule
+
+			secondary_rule = get_stage_secondary_rule(schema, attributes) or {}
+			secondary_uoms = secondary_rule.get("uoms") or [
+				uom for uom in [schema.get("secondary_uom")] if uom
+			]
+			values = _normalize_value_cells(operation, entry, primary, primary_values, secondary_uoms)
 
 			row_label = get_stock_row_label(group_number, row_number, multiple_groups)
 			identity_dimensions = (

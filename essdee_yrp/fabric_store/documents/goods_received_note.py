@@ -25,6 +25,7 @@ from yrp.stock.save_stock_items import (
 	ungroup_correction_items_from_ui,
 	ungroup_items_from_ui,
 )
+from yrp.stock.secondary_uom import clean_secondary_quantities
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	get_purchase_order_defaults,
 	get_purchase_order_lot_fieldname,
@@ -868,6 +869,8 @@ def _copy_operator_values(source: Mapping, browser: Mapping) -> dict:
 		row["comments"] = browser.get("comments") or ""
 	if "secondary_qty" in browser:
 		row["secondary_qty"] = _number(browser.get("secondary_qty"), _("Secondary quantity"))
+	if browser.get("secondary_quantities"):
+		row["secondary_quantities"] = clean_secondary_quantities(browser["secondary_quantities"])
 	if "freight_amount" in browser:
 		row["freight_amount"] = _number(browser.get("freight_amount"), _("Freight amount"))
 	return row

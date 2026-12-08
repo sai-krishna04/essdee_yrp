@@ -13,7 +13,8 @@ ITEM_EDITOR_CONFIG = {
 	"child_doctype": "SD YRP Lot Transfer Item",
 	"item_field": "item",
 	"qty_field": "qty",
-	"value_fields": ["rate"],
+	"allow_secondary_qty": True,
+	"value_fields": ["rate", "secondary_qty", "secondary_uom", "secondary_quantities"],
 	"entry_fields": ["from_lot", "to_lot", "warehouse", "received_type", "set_combination"],
 }
 SAVED_ITEM_EDITOR_CONFIG = {

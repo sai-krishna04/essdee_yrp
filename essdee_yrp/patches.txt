@@ -56,3 +56,4 @@ essdee_yrp.patches.restore_web_read_indexes
 essdee_yrp.patches.remove_purchase_order_against_custom_fields
 essdee_yrp.patches.seed_folding_lot_role
 essdee_yrp.patches.backfill_finishing_dispatch_actual_date
+essdee_yrp.patches.migrate_fg_template_secondary_uom
