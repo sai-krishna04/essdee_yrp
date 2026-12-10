@@ -311,9 +311,14 @@ def _serialize_editor(doc, groups) -> dict:
 			"laysheet_locked_fields": _laysheet_locked_fields(doc),
 		},
 		"options": {
-			"cutting_locations": ["Machine Cutting", "Manual Cutting"],
+			"cutting_locations": get_cutting_locations(),
 		},
 	}
+
+
+def get_cutting_locations() -> list[str]:
+	options = frappe.get_meta(DOCTYPE).get_field("cutting_location").options or ""
+	return [option for option in options.split("\n") if option]
 
 
 @frappe.whitelist()

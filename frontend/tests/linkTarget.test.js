@@ -18,7 +18,8 @@ test("F-B38 Work Order links use existing department detail routes and masters s
 	for (const path of ["/web/fabric-store", "/web/cutting", "/web/sewing-other"]) {
 		assert.equal(webDocumentPath("YRP Work Order", "WO/1", path), "/web/fabric-store/work-orders/WO%2F1")
 	}
-	assert.doesNotMatch(routes, /path: "\/cutting\/work-orders\//)
+	// The Simple Cutting Work Order page is opened from its card only; Cutting links keep the Fabric Store page.
+	assert.match(routes, /path: "\/cutting\/work-orders\/:workOrderId"/)
 })
 
 test("F-D24 Sewing DC and GRN links use registered Sewing detail routes", () => {

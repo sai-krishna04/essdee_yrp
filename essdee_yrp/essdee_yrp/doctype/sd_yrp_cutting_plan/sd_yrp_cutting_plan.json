@@ -7,6 +7,7 @@
  "engine": "InnoDB",
  "field_order": [
   "is_manual_entry",
+  "is_simple_cutting",
   "lot",
   "maximum_no_of_plys",
   "lay_no",
@@ -161,7 +162,7 @@
    "fieldname": "cutting_location",
    "fieldtype": "Select",
    "label": "Cutting Location",
-   "options": "\nMachine Cutting\nManual Cutting"
+   "options": "\nMachine Cutting\nManual Cutting\nKunnathur Cutting\nChengapalli Cutting"
   },
   {
    "fieldname": "report_tab",
@@ -240,6 +241,13 @@
    "fieldname": "is_manual_entry",
    "fieldtype": "Check",
    "label": "Is Manual Entry"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_simple_cutting",
+   "fieldtype": "Check",
+   "label": "Is Simple Cutting",
+   "read_only": 1
   },
   {
    "fieldname": "planned_detail_tab",
@@ -361,7 +369,7 @@
    "link_fieldname": "cutting_plan"
   }
  ],
- "modified": "2026-10-24 19:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP Cutting Plan",

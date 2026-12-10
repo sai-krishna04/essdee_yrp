@@ -59,3 +59,15 @@ test("Work Order summary matrix footer adds each stage across combinations", () 
 	const cells = findNodes(footer, (node) => node.type === "td").map((node) => findNodes(node, () => true).map((child) => child.text).join("").trim())
 	assert.deepEqual(cells, ["Planned", "27", "27", "Delivered", "21", "21", "Received", "11", "11", "Pending", "10", "10"])
 })
+
+test("Work Order summary matrix renders explicit stages with fixed decimals and a dash for no value", () => {
+	const Link = { props: ["name"], setup: (props) => () => Vue.h("span", props.name) }
+	const Matrix = loadComponent("frontend/src/departments/fabric-store/WorkOrderItemMatrix.vue", { "../../components/common/DocumentLink.vue": Link, "./workOrderTotals.js": workOrderTotals })
+	const item = { name: "Cloth", attributes: { Colour: "White" }, values: { "26 Dia": { delivered: 210, balance: 77.5 }, "22 Dia": { delivered: null, balance: null } }, totals: { delivered: 210, balance: 77.5 } }
+	const group = { attributes: ["Colour"], subtitle: "F1226-14 · Fabric (kg)", primary_attribute_values: ["26 Dia", "22 Dia"], items: [item] }
+	const root = mountComponent(Matrix, { groups: [group], mode: "summary", stages: [["delivered", "Delivered"], ["balance", "Balance"]], fractionDigits: 2 })
+	const text = (node) => findNodes(node, () => true).map((child) => child.text).join("").trim()
+	const rows = findNodes(root, (node) => node.type === "tr" && node.props?.class?.includes?.("matrix-stage")).map((row) => findNodes(row, (node) => node.type === "td").map(text))
+	assert.deepEqual(rows, [["White", "Delivered", "210.00", "—", "210.00"], ["Balance", "77.50", "—", "77.50"]])
+	assert.ok(findNodes(root, (node) => node.type === "span").some((node) => text(node) === "F1226-14 · Fabric (kg)"))
+})

@@ -89,7 +89,6 @@ def close_work_order(
 	remaining_by_bucket = {}
 	posting_date = nowdate()
 	posting_time = nowtime()
-	has_lineage = _has_mapped_output_lineage(doc.name)
 	precision = get_stock_qty_precision()
 	for row in doc.get("deliverables") or []:
 		reduce_qty = flt(flt(row.qty) - flt(row.pending_quantity) - flt(row.stock_update), precision)
@@ -100,7 +99,6 @@ def close_work_order(
 			continue
 		conversion = get_conversion_factor(row.item_variant, row.uom)
 		factor = flt(conversion.get("conversion_factor")) or 1
-		reduce_stock_qty = reduce_qty * factor
 		dimensions = _stock_dimension_values(doc, row)
 		bucket = (row.item_variant, warehouse, tuple(sorted(dimensions.items())))
 		if bucket not in remaining_by_bucket:
@@ -118,28 +116,12 @@ def close_work_order(
 			}
 
 		bucket_balance = remaining_by_bucket[bucket]
-		if not has_lineage:
-			# Migrated receipts: write off like Frappe 15, capped at the balance.
-			reduce_stock_qty = min(reduce_stock_qty, bucket_balance["qty"])
-			if reduce_stock_qty <= QTY_TOLERANCE:
-				continue
-			reduce_qty = reduce_stock_qty / factor
-		elif bucket_balance["qty"] + QTY_TOLERANCE < reduce_stock_qty:
-			frappe.throw(
-				_(
-					"Cannot close Work Order {0}. Row {1} requires {2} {3} of "
-					"excess usage, but only {4} is available for the same Stock "
-					"Dimensions. Record the return or correct consumption first."
-				).format(
-					doc.name,
-					row.idx,
-					round(reduce_stock_qty, 6),
-					conversion.get("stock_uom") or row.uom,
-					round(bucket_balance["qty"], 6),
-				)
-			)
+		# Write off what the supplier still holds, capped at the balance.
+		reduce_stock_qty = min(reduce_qty * factor, bucket_balance["qty"])
+		if reduce_stock_qty <= QTY_TOLERANCE:
+			continue
+		reduce_qty = reduce_stock_qty / factor
 
-		output_allocations = _get_excess_output_allocations(doc, row, dimensions) if has_lineage else []
 		result_key = f"wo-close:{row.name}"
 		entries.append(
 			{
@@ -167,7 +149,6 @@ def close_work_order(
 				"stock_quantity": reduce_stock_qty,
 				"stock_uom": conversion.get("stock_uom") or row.uom,
 				"dimensions": dimensions,
-				"output_allocations": output_allocations,
 			}
 		)
 		bucket_balance["qty"] -= reduce_stock_qty
@@ -192,11 +173,12 @@ def close_work_order(
 	doc.total_quantity = 0
 	doc.save(ignore_permissions=True)
 	write_off_correction_stock(doc)
-	if not has_lineage and excess_plans:
+	outputs = get_work_order_output_allocations(doc) if excess_plans else []
+	if excess_plans and not outputs:
 		doc.add_comment("Comment", _get_write_off_comment(excess_plans))
 
 	if not has_close_valuation(doc.name):
-		post_close_valuation(doc, excess_plans, posting_date)
+		post_close_valuation(doc, excess_plans, outputs, posting_date)
 	close_voucher_reservations("YRP Work Order", doc.name)
 	enqueue_voucher_repost(
 		frappe._dict(
@@ -235,8 +217,8 @@ def has_close_valuation(work_order):
 	)
 
 
-def post_close_valuation(doc, excess_plans, posting_date):
-	"""Spread each close write-off's actual value over the Work Order's received outputs."""
+def post_close_valuation(doc, excess_plans, outputs, posting_date):
+	"""Spread every close write-off's actual value over all received outputs by received qty."""
 	from yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment import (
 		create_adjustment,
 		register_production_links,
@@ -244,57 +226,41 @@ def post_close_valuation(doc, excess_plans, posting_date):
 
 	adjustment_allocations = []
 	production_links = []
-	for plan in excess_plans:
-		if not plan["output_allocations"]:
-			continue
+	weights = sum(flt(output.allocation_weight) for output in outputs)
+	for plan in excess_plans if weights > 0 else []:
 		detail = plan["ledger_detail"]
-		weights = sum(flt(row["allocation_weight"]) for row in plan["output_allocations"])
-		if weights <= 0:
-			frappe.throw(
-				_("Excess usage for {0} has no output allocation weight.").format(
-					plan["deliverable"].item_variant
-				)
-			)
+		dimensions = frappe.as_json(plan["dimensions"])
 		assigned_value = 0.0
 		assigned_qty = 0.0
-		for index, output in enumerate(plan["output_allocations"]):
-			is_last = index == len(plan["output_allocations"]) - 1
-			value_share = (
-				flt(detail["value"]) - assigned_value
-				if is_last
-				else flt(detail["value"]) * flt(output["allocation_weight"]) / weights
-			)
-			qty_share = (
-				flt(plan["stock_quantity"]) - assigned_qty
-				if is_last
-				else flt(plan["stock_quantity"]) * flt(output["allocation_weight"]) / weights
-			)
+		for index, output in enumerate(outputs):
+			share = flt(output.allocation_weight) / weights
+			is_last = index == len(outputs) - 1
+			value_share = flt(detail["value"]) - assigned_value if is_last else flt(detail["value"]) * share
+			qty_share = flt(plan["stock_quantity"]) - assigned_qty if is_last else flt(plan["stock_quantity"]) * share
 			assigned_value += value_share
 			assigned_qty += qty_share
-			target_sle = output["output_receipt_sle"]
-			target = _get_owned_output_sle(output)
 			adjustment_allocations.append(
 				{
 					"source_row": plan["audit_row"].name,
 					"source_sle": detail["sle"],
-					"target_sle": target_sle,
-					"item": target.item,
+					"target_sle": output.output_receipt_sle,
+					"item": output.output_item,
 					"quantity": qty_share,
-					"old_rate": flt(target.rate),
-					"new_rate": flt(target.rate) + value_share / flt(target.qty),
+					"old_rate": flt(output.rate),
+					"new_rate": flt(output.rate) + value_share / flt(output.allocation_weight),
 					"difference": value_share,
-					"allocation_weight": output["allocation_weight"],
-					"stock_dimensions": frappe.as_json(plan["dimensions"]),
+					"allocation_weight": output.allocation_weight,
+					"stock_dimensions": dimensions,
 				}
 			)
 			production_links.append(
 				{
 					"consumption_sle": detail["sle"],
-					"output_receipt_sle": target_sle,
+					"output_receipt_sle": output.output_receipt_sle,
 					"source_row": plan["audit_row"].name,
 					"input_quantity": qty_share,
-					"allocation_weight": output["allocation_weight"],
-					"stock_dimensions": frappe.as_json(plan["dimensions"]),
+					"allocation_weight": output.allocation_weight,
+					"stock_dimensions": dimensions,
 				}
 			)
 
@@ -348,108 +314,29 @@ def _validate_close_reason(selected_reason, close_other_reason):
 	return selected_reason, other_reason
 
 
-def _get_excess_output_allocations(work_order, deliverable, dimensions):
-	"""Resolve exact submitted output receipts that used this input."""
-	rows = frappe.db.sql(
-		"""
-		SELECT d.name, d.parent AS output_voucher,
-		       d.received_item_variant AS output_item,
-		       d.output_receipt_sle, d.stock_qty, d.stock_dimensions
-		FROM `tabSD YRP GRN Deliverable` d
-		INNER JOIN `tabYRP Goods Received Note` g ON g.name = d.parent
-		WHERE d.parenttype = 'YRP Goods Received Note'
-		  AND d.parentfield = 'grn_deliverables'
-		  AND g.docstatus = 1
-		  AND g.against = 'YRP Work Order'
-		  AND g.against_id = %s
-		  AND d.work_order_deliverable = %s
-		  AND COALESCE(d.output_receipt_sle, '') != ''
-		ORDER BY g.posting_date, g.posting_time, g.creation, d.idx
-		""",
-		(work_order.name, deliverable.name),
-		as_dict=True,
-	)
-	grouped = {}
-	for row in rows:
-		row_dimensions = frappe.parse_json(row.stock_dimensions or "{}")
-		if any((row_dimensions.get(key) or None) != (value or None) for key, value in dimensions.items()):
-			continue
-		key = (row.output_receipt_sle, row.output_voucher, row.output_item)
-		grouped[key] = flt(grouped.get(key)) + flt(row.stock_qty)
-	if not rows:
-		return get_work_order_output_allocations(work_order)
-	if not grouped:
-		_throw_lineage_dimension_mismatch(work_order, deliverable, dimensions, rows)
-	return [
-		{
-			"output_receipt_sle": key[0],
-			"output_voucher": key[1],
-			"output_item": key[2],
-			"allocation_weight": weight,
-		}
-		for key, weight in grouped.items()
-		if weight > 0
-	]
-
-
 def get_work_order_output_allocations(work_order):
-	"""Spread an input no GRN consumed (e.g. folding cloth) over every output by received qty."""
-	rows = frappe.db.sql(
+	"""Active output receipts of the Work Order's regular submitted GRNs (no return, rework or correction rows), weighted by qty."""
+	return frappe.db.sql(
 		"""
-		SELECT DISTINCT d.output_receipt_sle, d.parent AS output_voucher,
-		       d.received_item_variant AS output_item, sle.qty AS allocation_weight
-		FROM `tabSD YRP GRN Deliverable` d
-		INNER JOIN `tabYRP Goods Received Note` g ON g.name = d.parent
-		INNER JOIN `tabYRP Stock Ledger Entry` sle ON sle.name = d.output_receipt_sle
-		WHERE d.parenttype = 'YRP Goods Received Note'
-		  AND d.parentfield = 'grn_deliverables'
-		  AND g.docstatus = 1
-		  AND g.against = 'YRP Work Order'
-		  AND g.against_id = %s
+		SELECT sle.name AS output_receipt_sle, sle.voucher_no AS output_voucher,
+		       sle.item AS output_item, sle.qty AS allocation_weight, sle.rate
+		FROM `tabYRP Stock Ledger Entry` sle
+		INNER JOIN `tabYRP Goods Received Note` g ON g.name = sle.voucher_no
+		INNER JOIN `tabYRP Goods Received Note Item` item ON item.name = sle.voucher_detail_no
+		WHERE sle.voucher_type = 'YRP Goods Received Note'
 		  AND sle.is_cancelled = 0
 		  AND sle.qty > 0
-		ORDER BY d.output_receipt_sle
+		  AND g.docstatus = 1
+		  AND g.against = 'YRP Work Order'
+		  AND g.against_id = %s
+		  AND g.is_return = 0
+		  AND g.is_rework = 0
+		  AND item.parent = g.name
+		  AND item.parentfield = 'items'
+		ORDER BY g.posting_date, g.posting_time, g.creation, sle.creation, sle.name
 		""",
 		(work_order.name,),
 		as_dict=True,
-	)
-	return [
-		{
-			"output_receipt_sle": row.output_receipt_sle,
-			"output_voucher": row.output_voucher,
-			"output_item": row.output_item,
-			"allocation_weight": flt(row.allocation_weight),
-		}
-		for row in rows
-	]
-
-
-def _throw_lineage_dimension_mismatch(work_order, deliverable, dimensions, rows):
-	mismatches = []
-	for row in rows:
-		row_dimensions = frappe.parse_json(row.stock_dimensions or "{}")
-		for key, value in dimensions.items():
-			recorded = row_dimensions.get(key) or None
-			if recorded != (value or None):
-				mismatch = _("{0} has {1} {2} (Work Order row has {3})").format(
-					row.output_voucher, frappe.unscrub(key).lower(), recorded or _("none"), value or _("none")
-				)
-				if mismatch not in mismatches:
-					mismatches.append(mismatch)
-	leftover = flt(deliverable.qty) - flt(deliverable.pending_quantity) - flt(deliverable.stock_update)
-	frappe.throw(
-		_(
-			"Cannot close Work Order {0}: row {1} ({2}) has {3} {4} left over, but the GRNs that "
-			"consumed it recorded other Stock Dimensions: {5}. Correct the lot or received type on "
-			"the GRN (cancel and amend it) or on the Work Order row so they match, then close again."
-		).format(
-			work_order.name,
-			deliverable.idx or deliverable.name,
-			deliverable.item_variant,
-			f"{round(leftover, 3):g}",
-			deliverable.uom,
-			"; ".join(mismatches),
-		)
 	)
 
 
@@ -464,54 +351,8 @@ def _get_write_off_comment(excess_plans):
 		for plan in excess_plans
 	]
 	return "<br>".join(
-		[_("Leftover written off without cost allocation (migrated GRNs without lineage):"), *lines]
+		[_("Leftover written off without cost allocation (no output received on this Work Order):"), *lines]
 	)
-
-
-def _has_mapped_output_lineage(work_order):
-	"""Whether this Work Order's receipts record which input row each output consumed."""
-	return bool(
-		frappe.db.sql(
-			"""
-			SELECT d.name
-			FROM `tabSD YRP GRN Deliverable` d
-			INNER JOIN `tabYRP Goods Received Note` g ON g.name = d.parent
-			WHERE d.parenttype = 'YRP Goods Received Note'
-			  AND d.parentfield = 'grn_deliverables'
-			  AND g.docstatus = 1
-			  AND g.against = 'YRP Work Order'
-			  AND g.against_id = %s
-			  AND COALESCE(d.work_order_deliverable, '') != ''
-			  AND COALESCE(d.output_receipt_sle, '') != ''
-			LIMIT 1
-			""",
-			(work_order,),
-		)
-	)
-
-
-def _get_owned_output_sle(output):
-	"""Load the active GRN receipt proved by mapped output lineage; one SLE may merge several GRN rows."""
-	target = frappe.db.get_value(
-		"YRP Stock Ledger Entry",
-		{
-			"name": output["output_receipt_sle"],
-			"voucher_type": "YRP Goods Received Note",
-			"voucher_no": output["output_voucher"],
-			"item": output["output_item"],
-			"qty": [">", 0],
-			"is_cancelled": 0,
-		},
-		["item", "qty", "rate"],
-		as_dict=True,
-	)
-	if not target:
-		frappe.throw(
-			_("Output receipt SLE {0} is not an active owned GRN receipt.").format(
-				output["output_receipt_sle"]
-			)
-		)
-	return target
 
 
 def _record_excess_usage(work_order, plan):

@@ -6,6 +6,8 @@ export const CUTTING_WORKSPACES = [
 	{ key: "cutting-orders", label: "Cutting Orders", description: "Plan and complete cutting orders with their production details.", icon: "pi pi-file-edit", to: "/cutting/orders" },
 	{ key: "bulk-lay-sheets", label: "Bulk LaySheets", description: "Manage multi-lot lay sheets, bundles and dispatch workflows.", icon: "pi pi-clone", to: "/cutting/bulk-lay-sheets" },
 	{ key: "lay-sheet-planner", label: "LaySheet Planner", description: "Optimize size quantities into efficient marker and lay plans.", icon: "pi pi-sitemap", to: "/cutting/lay-sheet-planner" },
+	{ key: "simple-lots", label: "Lot", description: "Record cutting entries, see the order, balance and lot transfers.", icon: "pi pi-box", to: "/cutting/simple-lots" },
+	{ key: "work-orders", label: "Work Order", description: "Simple Cutting Work Orders: make DCs and receive GRNs.", icon: "pi pi-briefcase", to: "/cutting/work-orders" },
 	{ key: "stock-transfers", label: "Stock Transfers", description: "Stock Update, Stock Reconciliation, Stock Entry and Lot Transfer.", icon: "pi pi-arrow-right-arrow-left", to: "/cutting/stock-transfers" },
 	{ key: "reports", label: "Reports", description: "Production, cut sheet, cutting detail and stock reports.", icon: "pi pi-chart-bar", to: "/cutting/reports" },
 ]

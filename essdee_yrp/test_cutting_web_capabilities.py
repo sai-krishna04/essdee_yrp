@@ -15,9 +15,12 @@ class TestCuttingWebCapabilities(TestCase):
 			("SD YRP Cutting LaySheet", "read"),
 		}
 
-		with patch(
-			"essdee_yrp.cutting.web_capabilities.frappe.has_permission",
-			side_effect=lambda doctype, ptype: (doctype, ptype) in allowed,
+		with (
+			patch(
+				"essdee_yrp.cutting.web_capabilities.frappe.has_permission",
+				side_effect=lambda doctype, ptype: (doctype, ptype) in allowed,
+			),
+			patch("essdee_yrp.cutting.web_capabilities.get_user_simple_suppliers", return_value=[]),
 		):
 			capabilities = get_capabilities()
 
@@ -29,14 +32,15 @@ class TestCuttingWebCapabilities(TestCase):
 				"bulk-lay-sheets": {"can_read": True, "can_create": True},
 				"lay-sheet-planner": {"can_read": False, "can_create": True},
 				"reports": {"can_read": True, "can_create": False},
+				"simple-lots": {"can_read": False, "can_create": False},
+				"work-orders": {"can_read": False, "can_create": False},
 			},
 		)
 
 	def test_readable_parent_does_not_grant_unreadable_child_workspaces(self):
 		with patch(
 			"essdee_yrp.cutting.web_capabilities.frappe.has_permission",
-			side_effect=lambda doctype, ptype: (doctype, ptype)
-			== ("SD YRP Cutting Plan", "read"),
+			side_effect=lambda doctype, ptype: (doctype, ptype) == ("SD YRP Cutting Plan", "read"),
 		):
 			capabilities = get_capabilities()
 
@@ -60,7 +64,11 @@ class TestCuttingWebCapabilities(TestCase):
 		self.assertFalse(capabilities["reports"]["can_create"])
 
 	def test_stock_transfers_lists_only_readable_stock_operations(self):
-		allowed = {("YRP Stock Entry", "read"), ("YRP Stock Reconciliation", "read"), ("YRP Stock Entry", "create")}
+		allowed = {
+			("YRP Stock Entry", "read"),
+			("YRP Stock Reconciliation", "read"),
+			("YRP Stock Entry", "create"),
+		}
 		with patch(
 			"essdee_yrp.cutting.web_capabilities.frappe.has_permission",
 			side_effect=lambda doctype, ptype, **_kwargs: (doctype, ptype) in allowed,

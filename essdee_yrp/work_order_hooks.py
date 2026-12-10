@@ -46,7 +46,9 @@ def validate(doc, method=None):
 		validate_lot_process_selection(doc)
 	if doc.is_new():
 		from essdee_yrp.cloth_execution import stamp_cloth_execution_version
+		from essdee_yrp.cutting.simple.add_lot import validate_new_work_order
 
+		validate_new_work_order(doc)
 		# API/import callers can reach validation with Production Detail derived
 		# by the hook above, after controller.before_insert had no value to stamp.
 		stamp_cloth_execution_version(doc)

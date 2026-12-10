@@ -4,7 +4,8 @@
 			<header class="work-order-item-group__header">
 				<div>
 					<strong><DocumentLink doctype="Item" :name="section.name" :label="section.name || 'Unspecified item'" /></strong>
-					<span v-if="section.lot"><DocumentLink doctype="SD YRP Lot" :name="section.lot" /></span>
+					<span v-if="section.group.subtitle">{{ section.group.subtitle }}</span>
+					<span v-else-if="section.lot"><DocumentLink doctype="SD YRP Lot" :name="section.lot" /></span>
 					<template v-if="processCostViewRouteName">
 						<RouterLink v-for="name in processCostNames(section.items)" :key="name" :to="{ name: processCostViewRouteName, params: { processCostId: name } }">Process Cost · {{ name }}</RouterLink>
 					</template>
@@ -119,6 +120,10 @@ const props = defineProps({
 	groups: { type: Array, default: () => [] },
 	mode: { type: String, default: "items" },
 	processCostViewRouteName: { type: String, default: "" },
+	/** Summary stages as `[key, label]`, read from `values[column][key]` and `totals[key]` instead of the built-in summary stages. */
+	stages: { type: Array, default: null },
+	/** Fixed decimals for quantities, e.g. 2 for kg. */
+	fractionDigits: { type: Number, default: null },
 })
 
 const itemSections = computed(() => props.groups.flatMap((group, groupIndex) => {
@@ -180,6 +185,7 @@ function attributeValue(item, attribute) {
 
 function metric(item, primary, key) {
 	const values = item.values?.[primary] || {}
+	if (props.stages) return values[key] ?? null
 	if (props.mode === "additional") return Math.abs(Math.min(0, Number(values.pending_qty ?? values.pending_quantity ?? 0)))
 	if (key === "pending") {
 		if (props.mode === "summary") return Number(values.delivered || 0) - Number(values.received || 0)
@@ -190,6 +196,7 @@ function metric(item, primary, key) {
 }
 
 function metricTotal(item, group, key) {
+	if (props.stages) return item.totals?.[key] ?? null
 	if (props.mode === "summary") {
 		if (key === "planned") return item.total_qty
 		if (key === "delivered") return item.total_delivered
@@ -219,6 +226,7 @@ function stageValue(stage, value) { return ["cost", "total_cost"].includes(stage
 function stageTotal(stage) { return stage.total === null ? "—" : ["cost", "total_cost"].includes(stage.key) ? money(stage.total) : quantity(stage.total) }
 
 function stageDefinitions() {
+	if (props.stages) return props.stages
 	if (props.mode === "additional") return [["additional", "Additional"]]
 	if (props.mode === "recut") return [["planned", "Quantity"]]
 	return props.mode === "summary"
@@ -238,6 +246,7 @@ function stageRows(item, group) {
 function quantity(value) {
 	if (value === null || value === undefined || value === "") return "—"
 	const parsed = Number(value)
+	if (props.fractionDigits !== null) return parsed.toLocaleString("en-IN", { minimumFractionDigits: props.fractionDigits, maximumFractionDigits: props.fractionDigits })
 	return parsed.toLocaleString("en-IN", { maximumFractionDigits: 3 })
 }
 

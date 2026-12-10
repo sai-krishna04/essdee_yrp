@@ -279,6 +279,7 @@ class SDYRPCuttingLaySheet(Document):
 			self.item = ctx["item"]
 			self.lot = ctx.get("lot")
 			self.is_manual_entry = ctx.get("is_manual_entry") or 0
+			self.is_simple_cutting = ctx.get("is_simple_cutting") or 0
 			cut_marker_doc = frappe.get_doc("SD YRP Cutting Marker", self.cutting_marker)
 			detail_doc = get_detail_doc(parent_dt, parent_name)
 			self.is_set_item = detail_doc.is_set_item
@@ -743,7 +744,8 @@ def _web_parent_accepts_laysheet(parent_doc, parent_field):
 	if parent_doc.docstatus != 1:
 		return False
 	if parent_field == "cutting_plan":
-		return parent_doc.cp_status not in ("Planned", "Completed")
+		blocked = ("Completed",) if parent_doc.get("is_simple_cutting") else ("Planned", "Completed")
+		return parent_doc.cp_status not in blocked
 	return parent_doc.co_status != "Completed"
 
 
@@ -901,6 +903,8 @@ def create_web_laysheet(cutting_plan=None, values=None, cutting_order=None):
 		("SD YRP Cutter", "cutter", "Cutter"),
 	):
 		name = values.get(fieldname)
+		if not name and fieldname == "cutting_spreader" and parent_doc.get("is_simple_cutting"):
+			continue
 		if not name:
 			frappe.throw(f"Select {label}")
 		linked_doc = frappe.get_doc(doctype, name)
@@ -1094,7 +1098,7 @@ def get_cut_sheet_data(
 		for item in manual_details:
 			if item["multiplier"] == 0:
 				continue
-			if _attribute_value(item["colour"]) not in colours:
+			if not doc.is_simple_cutting and _attribute_value(item["colour"]) not in colours:
 				frappe.throw(f"There is no detail for Colour {_attribute_value(item['colour'])}")
 
 			for part_value in items:
@@ -1287,7 +1291,7 @@ def get_cut_sheet_data(
 	doc.save()
 
 	parent_dt, parent_name = get_parent_ref(doc)
-	if has_cloth_tracking(parent_dt) and not doc.get("cutting_bulk_lay_sheet"):
+	if has_cloth_tracking(parent_dt) and not doc.get("cutting_bulk_lay_sheet") and not doc.is_simple_cutting:
 		validate_cutting_plan_cloth_balance(doc, parent_name)
 
 	update_cutting_plan(doc_name, check_cp=True)
@@ -1517,20 +1521,27 @@ def print_labels(print_items, lay_no, doc_name, print_order, cutting_plan=None, 
 	# A retry with an already-submitted GRN must be a pure label regeneration.
 	# Reapplying update_cutting_plan here would count the same bundles twice.
 	if not work_order or not grn:
-		update_cutting_plan(doc_name)
-		if cutting_plan:
-			update_cutting_plan_dates(cutting_plan)
-		elif cutting_order:
-			update_cutting_order_dates(cutting_order)
-	if work_order and not grn:
-		update_cloth_stock(cls_doc, -1, 1)
-		grn = create_grn_entry(doc_name)
-		if _bundle_movement_enabled(cls_doc):
-			create_cut_bundle_ledger(cls_doc)
+		grn = post_laysheet_outputs(cls_doc, work_order) or grn
 	return {
 		"zpl": zpl,
 		"grn": grn,
 	}
+
+
+def post_laysheet_outputs(cls_doc, work_order):
+	"""Book a LaySheet's cut quantities, cloth Dia conversion, GRN and bundle ledger; returns the GRN."""
+	update_cutting_plan(cls_doc.name)
+	if cls_doc.cutting_plan:
+		update_cutting_plan_dates(cls_doc.cutting_plan)
+	elif cls_doc.cutting_order:
+		update_cutting_order_dates(cls_doc.cutting_order)
+	if not work_order:
+		return None
+	update_cloth_stock(cls_doc, -1, 1)
+	grn = create_grn_entry(cls_doc.name)
+	if _bundle_movement_enabled(cls_doc):
+		create_cut_bundle_ledger(cls_doc)
+	return grn
 
 
 @frappe.whitelist()
@@ -1702,7 +1713,7 @@ def apply_laysheet_to_parent(cls_doc, check_cp=False):
 	ipd_doc = get_detail_doc(parent_dt, parent_name)
 	incomplete_items = json.loads(incomplete_items_json)
 	completed_items = json.loads(completed_items_json)
-	if cls_doc.is_manual_entry:
+	if cls_doc.is_manual_entry and not cls_doc.is_simple_cutting:
 		colours = []
 		for item in cls_doc.cutting_laysheet_details:
 			colours.append(_attribute_value(item.colour))
@@ -2058,13 +2069,22 @@ def apply_laysheet_to_parent(cls_doc, check_cp=False):
 @frappe.whitelist()
 def get_input_fields(cutting_marker, colour, select_attributes):
 	frappe.get_doc("SD YRP Cutting Marker", cutting_marker).check_permission("read")
-	inputs = []
 	select_attributes = update_if_string_instance(select_attributes)
 	cm_doc = frappe.get_doc("SD YRP Cutting Marker", cutting_marker)
-	panels = cm_doc.calculated_parts.split(",")
 	parent_dt, parent_name = get_parent_ref(cm_doc)
-	ipd_doc = get_detail_doc(parent_dt, parent_name)
-	if parent_dt == "SD YRP Cutting Order":
+	return get_panel_input_fields(
+		get_detail_doc(parent_dt, parent_name),
+		cm_doc.calculated_parts.split(","),
+		colour,
+		_attribute_value(select_attributes["colour"]),
+		is_cutting_order=parent_dt == "SD YRP Cutting Order",
+	)
+
+
+def get_panel_input_fields(ipd_doc, panels, colour, select_vals, is_cutting_order=False):
+	"""Major/set part and colour inputs for a lay of these panels in this colour."""
+	inputs = []
+	if is_cutting_order:
 		stich_attr_value = getattr(ipd_doc, "major_panel_value", None)
 		major_attr_value = getattr(ipd_doc, "major_attribute_value", None)
 		is_same_packing_attr = getattr(ipd_doc, "is_same_colour", False)
@@ -2072,7 +2092,6 @@ def get_input_fields(cutting_marker, colour, select_attributes):
 		stich_attr_value = major_stitching_value(ipd_doc)
 		major_attr_value = _attribute_value(ipd_doc.major_attribute_value)
 		is_same_packing_attr = ipd_doc.is_same_packing_attribute
-	select_vals = _attribute_value(select_attributes["colour"])
 	part_colours = {}
 	if ipd_doc.is_set_item:
 		stiching_details = {}
@@ -2903,9 +2922,14 @@ def cancel_laysheet(doc_name):
 		frappe.throw("Only a System Manager can cancel a Cutting LaySheet")
 	_lock_cutting_laysheet(doc_name)
 	doc.reload()
+	cancel_laysheet_doc(doc)
+
+
+def cancel_laysheet_doc(doc):
+	"""Cancel a locked LaySheet: reverse its GRN, cloth conversion and bundle ledger, then recount the parent."""
 	if doc.status == "Cancelled":
 		frappe.throw("This Cutting LaySheet is already Cancelled")
-	if has_moved_bundles(doc_name):
+	if has_moved_bundles(doc.name):
 		frappe.throw("Some panels are moved, can't cancel the Cutting LaySheet")
 	doc.status = "Cancelled"
 	if doc.goods_received_note:

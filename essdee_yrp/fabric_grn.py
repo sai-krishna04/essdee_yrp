@@ -259,9 +259,10 @@ def is_calculable_fabric_grn(grn):
 	from essdee_yrp.garment_grn import (
 		_is_identity_garment_grn,
 		_is_stitching_garment_grn,
+		_is_stitching_packing_grn,
 	)
 
-	if _is_identity_garment_grn(grn) or _is_stitching_garment_grn(grn):
+	if _is_identity_garment_grn(grn) or _is_stitching_garment_grn(grn) or _is_stitching_packing_grn(grn):
 		return False
 	wo = frappe.get_cached_doc("YRP Work Order", grn.against_id)
 	return bool(wo.get("production_detail") and wo.get("process_name"))

@@ -58,6 +58,7 @@ fixtures = [
 					"Lot Planner",
 					"Scanner User",
 					"Senior Merch",
+					"Simple Cutting User",
 					"Spine User",
 				],
 			]

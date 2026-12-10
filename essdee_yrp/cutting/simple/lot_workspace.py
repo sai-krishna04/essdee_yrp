@@ -1,0 +1,288 @@
+import frappe
+from frappe import _
+from frappe.utils import cint, flt
+from yrp.utils import get_variant_attr_details
+from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
+from yrp.yrp.doctype.yrp_item_production_detail.yrp_item_production_detail import get_ipd_primary_values
+
+from essdee_yrp.cutting.simple import entries as entry_rows
+from essdee_yrp.cutting.simple import summary
+from essdee_yrp.cutting.simple.config import (
+	as_system_user,
+	check_simple_user,
+	get_simple_work_order,
+	get_unit_location,
+	get_user_simple_suppliers,
+	is_cutting_work_order,
+)
+from essdee_yrp.ipd_attribute_links import major_stitching_value
+
+
+def get_unit_work_orders(filters=None):
+	"""Cutting Work Orders of the Simple Cutting units; submitted unless `filters` set docstatus."""
+	suppliers = get_user_simple_suppliers()
+	if not suppliers:
+		return []
+	rows = frappe.get_all(
+		"YRP Work Order",
+		filters={"docstatus": 1, "supplier": ["in", suppliers], **(filters or {})},
+		fields=[
+			"name",
+			"lot",
+			"item",
+			"supplier",
+			"supplier_name",
+			"open_status",
+			"production_detail",
+			"process_name",
+			"creation",
+			"total_quantity",
+			"docstatus",
+		],
+		order_by="creation desc",
+	)
+	return [row for row in rows if is_cutting_work_order(row)]
+
+
+def get_lot_work_orders(lot):
+	rows = get_unit_work_orders({"lot": lot})
+	if not rows:
+		frappe.throw(
+			_("Lot {0} has no Simple Cutting Work Order.").format(lot), frappe.PermissionError
+		)
+	for row in rows:
+		row.cutting_location = get_unit_location(row.supplier)
+		row.warehouse = _get_warehouse_for_supplier(row.supplier)
+	return rows
+
+
+@frappe.whitelist()
+def get_simple_lots(search=None):
+	check_simple_user()
+	filters = {"lot": ["like", f"%{search}%"]} if search else None
+	lots = {}
+	for row in get_unit_work_orders(filters):
+		lots.setdefault(row.lot, []).append(row)
+	return {"lots": [get_lot_card(lot, rows) for lot, rows in lots.items()], "suppliers": get_user_units()}
+
+
+def get_user_units():
+	return frappe.get_all(
+		"Supplier",
+		filters={"name": ["in", get_user_simple_suppliers()]},
+		fields=["name", "supplier_name"],
+		order_by="name",
+	)
+
+
+def get_lot_card(lot, work_orders):
+	laysheets = frappe.get_all(
+		"SD YRP Cutting LaySheet",
+		filters={"lot": lot, "is_simple_cutting": 1, "status": ["!=", "Cancelled"]},
+		fields=["posting_date"],
+		order_by="posting_date desc",
+	)
+	order = frappe.get_all("SD YRP Lot Order Detail", filters={"parent": lot}, fields=["quantity", "cut_qty"])
+	return {
+		"lot": lot,
+		"item": work_orders[0].item,
+		"work_orders": [row.name for row in work_orders],
+		"entries": len(laysheets),
+		"last_entry_date": laysheets[0].posting_date if laysheets else None,
+		"status": get_lot_status(work_orders, len(laysheets)),
+		"order_qty": sum(flt(row.quantity) for row in order),
+		"cut_qty": sum(flt(row.cut_qty) for row in order),
+	}
+
+
+def get_lot_status(work_orders, entry_count):
+	if all(row.open_status == "Close" for row in work_orders):
+		return "Closed"
+	return "Cutting" if entry_count else "Not Started"
+
+
+@frappe.whitelist()
+def get_simple_work_orders(search=None):
+	check_simple_user()
+	filters = {"name": ["like", f"%{search}%"]} if search else None
+	fields = ("name", "lot", "item", "supplier", "supplier_name", "open_status", "total_quantity", "docstatus")
+	drafts = get_unit_work_orders({**(filters or {}), "docstatus": 0})
+	rows = get_unit_work_orders(filters)
+	rows += get_stitching_work_orders({row.lot for row in rows}, filters)
+	return {
+		"work_orders": [
+			{**{field: row.get(field) for field in fields}, "posting_date": row.creation.date()}
+			for row in drafts + rows
+		],
+		"suppliers": get_user_units(),
+	}
+
+
+def get_stitching_work_orders(lots, filters=None):
+	"""Submitted stitching Work Orders of the unit's lots; the unit sends its cut panels to them by DC."""
+	if not lots:
+		return []
+	rows = frappe.get_all(
+		"YRP Work Order",
+		filters={"docstatus": 1, "lot": ["in", list(lots)], **(filters or {})},
+		fields=[
+			"name",
+			"lot",
+			"item",
+			"supplier",
+			"supplier_name",
+			"open_status",
+			"production_detail",
+			"process_name",
+			"creation",
+			"total_quantity",
+			"docstatus",
+		],
+		order_by="creation desc",
+	)
+	return [
+		row
+		for row in rows
+		if row.process_name
+		== frappe.get_cached_value("YRP Item Production Detail", row.production_detail, "stiching_process")
+	]
+
+
+@frappe.whitelist()
+def get_simple_lot(lot):
+	check_simple_user()
+	work_orders = get_lot_work_orders(lot)
+	with as_system_user():
+		return build_lot(lot, work_orders)
+
+
+def build_lot(lot, work_orders):
+	lot_doc = frappe.get_doc("SD YRP Lot", lot)
+	ipd = frappe.get_cached_doc("YRP Item Production Detail", lot_doc.production_detail)
+	sizes = get_ipd_primary_values(ipd.name)
+	order = get_order_grid(lot_doc, ipd, sizes)
+	entries = entry_rows.get_entries(lot)
+	return {
+		"lot": lot,
+		"item": lot_doc.item,
+		"production_detail": ipd.name,
+		"status": get_lot_status(work_orders, len([row for row in entries if row["status"] != "Cancelled"])),
+		"is_set_item": cint(ipd.is_set_item),
+		"work_orders": [get_work_order_row(row) for row in work_orders],
+		"sizes": sizes,
+		"colours": [row["colour"] for row in order["rows"]],
+		"cutters": frappe.get_all("SD YRP Cutter", pluck="name", order_by="name"),
+		"order": order,
+		"panels": get_panels(ipd),
+		"fabric_options": {row.name: get_fabric_options(row) for row in work_orders},
+		"entries": entries,
+		"summary": summary.get_summary(lot, work_orders, ipd),
+		"lot_transfers": summary.get_lot_transfers(lot),
+		"transfer_rows": summary.get_transfer_rows(lot, work_orders),
+		"close": {row.name: summary.get_close_rows(lot, row) for row in work_orders},
+		"permissions": get_permissions(work_orders),
+	}
+
+
+def get_work_order_row(row):
+	fields = ("name", "supplier", "supplier_name", "cutting_location", "open_status", "warehouse")
+	return {**{field: row.get(field) for field in fields}, "has_fabric_delivered": has_fabric_delivered(row)}
+
+
+def has_fabric_delivered(work_order):
+	"""True once a submitted Delivery Challan sent any fabric deliverable of the Work Order."""
+	delivered = summary.get_delivered(work_order.name)
+	return any(flt(delivered.get(row["item_variant"])) > 0 for row in get_fabric_options(work_order))
+
+
+def get_permissions(work_orders):
+	is_open = any(row.open_status == "Open" for row in work_orders)
+	return {"can_entry": is_open, "can_close": is_open, "can_transfer": True}
+
+
+def get_order_grid(lot_doc, ipd, sizes):
+	rows = {}
+	for detail in lot_doc.lot_order_details:
+		attributes = get_variant_attr_details(detail.item_variant)
+		colour = attributes.get(ipd.packing_attribute)
+		size = attributes.get(ipd.primary_item_attribute)
+		row = rows.setdefault(colour, {"colour": colour, "values": {}, "total": 0, "cut_total": 0})
+		cell = row["values"].setdefault(size, {"qty": 0, "cut_qty": 0})
+		cell["qty"] += flt(detail.quantity)
+		cell["cut_qty"] += flt(detail.cut_qty)
+		row["total"] += flt(detail.quantity)
+		row["cut_total"] += flt(detail.cut_qty)
+	totals = {size: {"qty": 0, "cut_qty": 0} for size in sizes}
+	for row in rows.values():
+		for size, cell in row["values"].items():
+			totals.setdefault(size, {"qty": 0, "cut_qty": 0})
+			totals[size]["qty"] += cell["qty"]
+			totals[size]["cut_qty"] += cell["cut_qty"]
+	return {"rows": list(rows.values()), "totals": totals}
+
+
+def get_panels(ipd):
+	from yrp.attribute_links import value as attribute_value
+
+	major = major_stitching_value(ipd)
+	panels = []
+	for row in ipd.stiching_item_details:
+		panel = attribute_value(row.stiching_attribute_value)
+		panels.append({"panel": panel, "quantity": flt(row.quantity) or 1, "is_major": cint(panel == major)})
+	return panels
+
+
+def get_fabric_options(work_order):
+	"""Cloth type, colour and dia of each fabric deliverable of a Work Order."""
+	ipd = frappe.get_cached_doc("YRP Item Production Detail", work_order.production_detail)
+	from essdee_yrp.essdee_yrp.doctype.sd_yrp_ipd_settings.sd_yrp_ipd_settings import get_dia_attribute
+
+	cloth_types = {row.cloth.lower(): row.name1 for row in ipd.cloth_detail if row.cloth}
+	dia_attribute = get_dia_attribute()
+	options = {}
+	for row in frappe.get_all(
+		"YRP Work Order Deliverables",
+		filters={"parent": work_order.name, "parenttype": "YRP Work Order"},
+		fields=["item_variant"],
+	):
+		parent = (frappe.get_cached_value("Item", row.item_variant, "variant_of") or "").lower()
+		if parent not in cloth_types:
+			continue
+		attributes = get_variant_attr_details(row.item_variant)
+		options[row.item_variant] = {
+			"cloth_type": cloth_types[parent],
+			"colour": attributes.get(ipd.packing_attribute),
+			"dia": attributes.get(dia_attribute),
+			"item_variant": row.item_variant,
+		}
+	return list(options.values())
+
+
+@frappe.whitelist()
+def get_entry_fields(lot, work_order, panels, colour):
+	check_simple_user()
+	wo = get_simple_work_order(lot, work_order)
+	with as_system_user():
+		return entry_rows.get_colour_choices(wo, frappe.parse_json(panels), colour)
+
+
+def get_lot_stock(lot, warehouse):
+	"""Non-zero stock of a lot at one warehouse, per item and stock dimension."""
+	from yrp.stock.dimensions import get_dimension_fieldnames
+
+	dimensions = [field for field in get_dimension_fieldnames() if field != "lot"]
+	group = ", ".join(["item", *[f"`{field}`" for field in dimensions]])
+	rows = frappe.db.sql(
+		f"""
+		SELECT {group}, SUM(qty) AS qty, MAX(uom) AS uom
+		FROM `tabYRP Stock Ledger Entry`
+		WHERE lot = %(lot)s AND warehouse = %(warehouse)s AND is_cancelled = 0
+		GROUP BY {group}
+		HAVING ROUND(SUM(qty), 6) != 0
+		""",
+		{"lot": lot, "warehouse": warehouse},
+		as_dict=True,
+	)
+	for row in rows:
+		row.update({"lot": lot, "warehouse": warehouse, "qty": flt(row.qty, 6)})
+	return rows

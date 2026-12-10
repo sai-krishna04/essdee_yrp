@@ -7,6 +7,7 @@
  "engine": "InnoDB",
  "field_order": [
   "is_manual_entry",
+  "is_simple_cutting",
   "cutting_plan",
   "cutting_order",
   "cutting_bulk_lay_sheet",
@@ -117,7 +118,7 @@
    "fieldtype": "Link",
    "label": "Cutting Spreader",
    "options": "SD YRP Cutting Spreader",
-   "reqd": 1
+   "mandatory_depends_on": "eval:!doc.is_simple_cutting"
   },
   {
    "fieldname": "start_datetime",
@@ -386,6 +387,14 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "fetch_from": "cutting_plan.is_simple_cutting",
+   "fieldname": "is_simple_cutting",
+   "fieldtype": "Check",
+   "label": "Is Simple Cutting",
+   "read_only": 1
+  },
+  {
    "fieldname": "cutting_laysheet_manual_items",
    "fieldtype": "Table",
    "hidden": 1,
@@ -437,7 +446,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-16 12:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP Cutting LaySheet",

@@ -138,6 +138,18 @@
   "doctype": "Role",
   "home_page": null,
   "is_custom": 0,
+  "name": "Simple Cutting User",
+  "restrict_to_domain": null,
+  "role_name": "Simple Cutting User",
+  "two_factor_auth": 0
+ },
+ {
+  "desk_access": 1,
+  "disabled": 0,
+  "docstatus": 0,
+  "doctype": "Role",
+  "home_page": null,
+  "is_custom": 0,
   "name": "Spine User",
   "restrict_to_domain": null,
   "role_name": "Spine User",

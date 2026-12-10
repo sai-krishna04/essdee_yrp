@@ -5,8 +5,6 @@ import frappe
 from frappe.tests import UnitTestCase
 
 from essdee_yrp.work_order_close import (
-	_get_excess_output_allocations,
-	_get_owned_output_sle,
 	_validate_internal_transfers_complete,
 	close_work_order,
 	get_work_order_output_allocations,
@@ -45,6 +43,7 @@ class TestWorkOrderClose(UnitTestCase):
 		)
 		doc.save = MagicMock()
 		doc.check_permission = MagicMock()
+		doc.add_comment = MagicMock()
 		return doc, row
 
 	def test_selected_reason_is_stored_only_in_essdee_fields(self):
@@ -191,31 +190,17 @@ class TestWorkOrderClose(UnitTestCase):
 		with (
 			patch.object(frappe.db, "sql") as sql,
 			patch.object(frappe, "get_doc", return_value=doc),
-			patch.object(
-				frappe.db,
-				"get_value",
-				return_value=frappe._dict(item="OUTPUT-VARIANT", qty=400, rate=20),
-			),
 			patch("essdee_yrp.work_order_close._is_wo_close_manager", return_value=True),
 			patch("essdee_yrp.work_order_close._validate_wo_close"),
 			patch("essdee_yrp.work_order_close._validate_internal_transfers_complete"),
 			patch("essdee_yrp.work_order_close._apply_close_details"),
-			patch("essdee_yrp.work_order_close._has_mapped_output_lineage", return_value=True),
 			patch(
 				"essdee_yrp.work_order_close._stock_dimension_values",
 				return_value={"lot": "LOT-1", "received_type": "Accepted"},
 			),
 			patch(
-				"essdee_yrp.work_order_close._get_excess_output_allocations",
-				return_value=[
-					{
-						"output_receipt_sle": "SLE-OUTPUT-1",
-						"output_voucher": "GRN-1",
-						"output_detail": "GRN-ITEM-1",
-						"output_item": "OUTPUT-VARIANT",
-						"allocation_weight": 2,
-					}
-				],
+				"essdee_yrp.work_order_close.get_work_order_output_allocations",
+				return_value=[_output("SLE-OUTPUT-1", "OUTPUT-VARIANT", 400, 20)],
 			),
 			patch(
 				"essdee_yrp.work_order_close._record_excess_usage",
@@ -268,196 +253,74 @@ class TestWorkOrderClose(UnitTestCase):
 		self.assertEqual(allocation["difference"], 3900)
 		self.assertEqual(allocation["new_rate"], 29.75)
 
-	def test_manager_close_fails_instead_of_clipping_unavailable_excess(self):
-		doc, _row = self._manager_close_doc()
-		with (
-			patch.object(frappe.db, "sql"),
-			patch.object(frappe, "get_doc", return_value=doc),
-			patch("essdee_yrp.work_order_close._is_wo_close_manager", return_value=True),
-			patch("essdee_yrp.work_order_close._validate_wo_close"),
-			patch("essdee_yrp.work_order_close._validate_internal_transfers_complete"),
-			patch(
-				"essdee_yrp.work_order_close._stock_dimension_values",
-				return_value={"lot": "LOT-1", "received_type": "Accepted"},
-			),
-			patch(
-				"yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan._get_warehouse_for_supplier",
-				return_value="WH-1",
-			),
-			patch(
-				"yrp.stock.utils.get_conversion_factor",
-				return_value={"conversion_factor": 1, "stock_uom": "Piece"},
-			),
-			patch("yrp.stock.utils.get_stock_balance", return_value=(1, 12)),
-			patch("yrp.stock.stock_ledger.make_sl_entries") as make_entries,
-			patch("essdee_yrp.work_order_close.nowdate", return_value="2026-08-26"),
-			patch("essdee_yrp.work_order_close.nowtime", return_value="17:30:00"),
-		):
-			with self.assertRaises(frappe.ValidationError):
-				close_work_order("WO-1", sd_close_reason="Sewing Shortage")
-
-		make_entries.assert_not_called()
-		doc.save.assert_not_called()
-
-	def test_unconsumed_accessory_is_allocated_to_every_received_output(self):
-		work_order = frappe._dict(name="WO-1")
-		deliverable = frappe._dict(name="WOD-FOLDING-CLOTH", idx=25)
-		dimensions = {"lot": "LOT-1", "received_type": "Accepted"}
-		outputs = [
-			frappe._dict(
-				output_receipt_sle=f"SLE-{size}",
-				output_voucher="GRN-1",
-				output_detail=f"GRN-ITEM-{size}",
-				output_item=f"GARMENT-{size}",
-				allocation_weight=qty,
+	def test_manager_close_caps_write_off_at_the_supplier_balance(self):
+		doc, row = self._manager_close_doc()
+		ledger_result = {"entries": {"wo-close:WOD-1": {"sle": "SLE-1", "rate": 12, "value": 12}}}
+		with ExitStack() as stack:
+			for context in _close_patches(doc, balance=(1, 12)):
+				stack.enter_context(context)
+			stack.enter_context(
+				patch("yrp.stock.utils.get_conversion_factor", return_value={"conversion_factor": 1})
 			)
-			for size, qty in (("M", 4), ("L", 5))
-		]
-		with patch.object(frappe.db, "sql", side_effect=[[], outputs]) as sql:
-			allocations = _get_excess_output_allocations(work_order, deliverable, dimensions)
-
-		self.assertIn("sle.qty AS allocation_weight", sql.call_args.args[0])
-		self.assertEqual(sql.call_args.args[1], ("WO-1",))
-		self.assertEqual(
-			[(row["output_receipt_sle"], row["allocation_weight"]) for row in allocations],
-			[("SLE-M", 4), ("SLE-L", 5)],
-		)
-		self.assertEqual(allocations[1]["output_item"], "GARMENT-L")
-
-	def test_linked_row_allocates_to_the_matching_grn_output(self):
-		work_order = frappe._dict(name="WO-1")
-		deliverable = frappe._dict(name="WOD-1", idx=4)
-		dimensions = {"lot": "LOT-1", "received_type": "Accepted"}
-		rows = [
-			frappe._dict(
-				output_receipt_sle="SLE-1",
-				output_voucher="GRN-1",
-				output_detail="GRN-ITEM-1",
-				output_item="OUT-1",
-				stock_qty=qty,
-				stock_dimensions='{"lot": "LOT-1", "received_type": "Accepted"}',
+			make_entries = stack.enter_context(
+				patch("yrp.stock.stock_ledger.make_sl_entries", return_value=ledger_result)
 			)
-			for qty in (3, 2)
-		]
-		with patch.object(frappe.db, "sql", return_value=rows):
-			allocations = _get_excess_output_allocations(work_order, deliverable, dimensions)
+			result = close_work_order("WO-1", sd_close_reason="Sewing Shortage")
 
-		self.assertEqual(
-			allocations,
-			[
-				{
-					"output_receipt_sle": "SLE-1",
-					"output_voucher": "GRN-1",
-					"output_item": "OUT-1",
-					"allocation_weight": 5,
-				}
-			],
-		)
+		self.assertEqual(make_entries.call_args.args[0][0]["qty"], -1)
+		self.assertEqual(row.stock_update, 5201)
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 1.0})
 
-	def test_grn_rows_merged_into_one_receipt_sle_share_one_allocation(self):
-		work_order = frappe._dict(name="WO-1")
-		deliverable = frappe._dict(name="WOD-1", idx=4)
-		dimensions = {"lot": "LOT-1", "received_type": "Accepted"}
-		rows = [
-			frappe._dict(
-				output_receipt_sle="SLE-MERGED",
-				output_voucher="GRN-1",
-				output_detail=detail,
-				output_item="FABRIC",
-				stock_qty=qty,
-				stock_dimensions='{"lot": "LOT-1", "received_type": "Accepted"}',
-			)
-			for detail, qty in (("GRN-ITEM-1", 110.9), ("GRN-ITEM-2", 263))
-		]
-		with patch.object(frappe.db, "sql", return_value=rows):
-			allocations = _get_excess_output_allocations(work_order, deliverable, dimensions)
-
-		self.assertEqual(
-			allocations,
-			[
-				{
-					"output_receipt_sle": "SLE-MERGED",
-					"output_voucher": "GRN-1",
-					"output_item": "FABRIC",
-					"allocation_weight": 373.9,
-				}
-			],
-		)
-
-	def test_work_order_output_allocations_count_a_merged_receipt_sle_once(self):
+	def test_output_allocations_read_every_regular_grn_output_receipt(self):
 		with patch.object(frappe.db, "sql", return_value=[]) as sql:
 			get_work_order_output_allocations(frappe._dict(name="WO-1"))
 
 		query = sql.call_args.args[0]
-		self.assertIn("SELECT DISTINCT d.output_receipt_sle", query)
-		self.assertNotIn("goods_received_note_item", query)
-
-	def test_close_valuation_spreads_write_off_over_merged_receipt_once(self):
-		plan = {
-			"deliverable": frappe._dict(item_variant="YARN"),
-			"ledger_detail": {"sle": "SLE-WRITE-OFF", "value": 747.8},
-			"stock_quantity": 7.2,
-			"audit_row": frappe._dict(name="AUDIT-1"),
-			"dimensions": {"lot": "LOT-1"},
-			"output_allocations": [
-				{
-					"output_receipt_sle": "SLE-MERGED",
-					"output_voucher": "GRN-1",
-					"output_item": "FABRIC",
-					"allocation_weight": 373.9,
-				}
-			],
-		}
-		receipt = frappe._dict(item="FABRIC", qty=373.9, rate=100)
-		adjustment = "yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment"
-		with (
-			patch.object(frappe.db, "get_value", return_value=receipt) as get_value,
-			patch(f"{adjustment}.register_production_links"),
-			patch(f"{adjustment}.create_adjustment") as create_adjustment,
+		for condition in (
+			"sle.qty AS allocation_weight",
+			"sle.is_cancelled = 0",
+			"sle.qty > 0",
+			"g.docstatus = 1",
+			"g.is_return = 0",
+			"g.is_rework = 0",
+			"item.parentfield = 'items'",
 		):
-			post_close_valuation(frappe._dict(doctype="YRP Work Order", name="WO-1"), [plan], "2026-11-28")
+			self.assertIn(condition, query)
+		self.assertNotIn("grn_deliverables", query)
+		self.assertEqual(sql.call_args.args[1], ("WO-1",))
 
-		self.assertNotIn("voucher_detail_no", get_value.call_args.args[1])
+	def test_close_valuation_spreads_total_leftover_over_all_outputs_by_qty(self):
+		plans = [
+			{
+				"ledger_detail": {"sle": f"SLE-WRITE-OFF-{index}", "value": value},
+				"stock_quantity": quantity,
+				"audit_row": frappe._dict(name=f"AUDIT-{index}"),
+				"dimensions": {"lot": "LOT-1"},
+			}
+			for index, value, quantity in ((1, 3000, 6), (2, 2510, 2))
+		]
+		outputs = [_output("SLE-A", "PANEL-M", 8, 10), _output("SLE-B", "PANEL-L", 16, 10)]
+		svc = "yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment"
+		with (
+			patch(f"{svc}.register_production_links") as register_links,
+			patch(f"{svc}.create_adjustment") as create_adjustment,
+		):
+			post_close_valuation(
+				frappe._dict(doctype="YRP Work Order", name="WO-1"), plans, outputs, "2026-12-08"
+			)
+
 		allocations = create_adjustment.call_args.kwargs["allocations"]
-		self.assertEqual(len(allocations), 1)
-		self.assertEqual(allocations[0]["target_sle"], "SLE-MERGED")
-		self.assertAlmostEqual(allocations[0]["quantity"], 7.2)
-		self.assertAlmostEqual(allocations[0]["new_rate"], 102)
+		by_target = {}
+		for allocation in allocations:
+			by_target[allocation["target_sle"]] = by_target.get(allocation["target_sle"], 0) + allocation["difference"]
+		self.assertAlmostEqual(by_target["SLE-A"], 5510 / 3)
+		self.assertAlmostEqual(by_target["SLE-B"], 5510 * 2 / 3)
+		self.assertAlmostEqual(allocations[0]["new_rate"], 10 + 1000 / 8)
+		self.assertEqual(len(register_links.call_args.args[2]), 4)
+		self.assertEqual(create_adjustment.call_args.kwargs["idempotency_key"], "YRP Work Order:WO-1:close:SLE-WRITE-OFF-1")
 
-	def test_lineage_in_other_stock_dimensions_names_the_mismatch(self):
-		work_order = frappe._dict(name="WO-1")
-		deliverable = frappe._dict(
-			name="WOD-1",
-			idx=4,
-			item_variant="FABRIC-NAVY",
-			qty=20,
-			pending_quantity=5,
-			stock_update=3,
-			uom="Kg",
-		)
-		dimensions = {"lot": "LOT-1", "received_type": "Accepted"}
-		mismatched = frappe._dict(
-			output_receipt_sle="SLE-1",
-			output_voucher="GRN-1",
-			output_detail="GRN-ITEM-1",
-			output_item="OUT-1",
-			stock_qty=5,
-			stock_dimensions='{"lot": "LOT-2", "received_type": "Accepted"}',
-		)
-		with (
-			patch.object(frappe.db, "sql", return_value=[mismatched]),
-			self.assertRaises(frappe.ValidationError) as raised,
-		):
-			_get_excess_output_allocations(work_order, deliverable, dimensions)
-
-		message = str(raised.exception)
-		for text in ("WO-1", "row 4", "FABRIC-NAVY", "12 Kg", "GRN-1", "lot LOT-2", "LOT-1"):
-			self.assertIn(text, message)
-		self.assertIn("then close again", message)
-
-	def test_close_writes_off_leftover_of_work_order_without_lineage(self):
+	def test_close_writes_off_leftover_of_work_order_without_output_receipts(self):
 		doc, row = self._manager_close_doc()
-		doc.add_comment = MagicMock()
 		ledger_result = {"entries": {"wo-close:WOD-1": {"sle": "SLE-WRITE-OFF", "rate": 12, "value": 2400}}}
 
 		def record_usage(_doc, plan):
@@ -469,7 +332,7 @@ class TestWorkOrderClose(UnitTestCase):
 				("essdee_yrp.work_order_close._validate_wo_close", {}),
 				("essdee_yrp.work_order_close._validate_internal_transfers_complete", {}),
 				("essdee_yrp.work_order_close._apply_close_details", {}),
-				("essdee_yrp.work_order_close._has_mapped_output_lineage", {"return_value": False}),
+				("essdee_yrp.work_order_close.get_work_order_output_allocations", {"return_value": []}),
 				("essdee_yrp.work_order_close.has_close_valuation", {"return_value": False}),
 				(
 					"essdee_yrp.work_order_close._stock_dimension_values",
@@ -493,9 +356,6 @@ class TestWorkOrderClose(UnitTestCase):
 				stack.enter_context(patch(target, **kwargs))
 			stack.enter_context(patch.object(frappe.db, "sql"))
 			stack.enter_context(patch.object(frappe, "get_doc", return_value=doc))
-			allocations = stack.enter_context(
-				patch("essdee_yrp.work_order_close._get_excess_output_allocations")
-			)
 			make_entries = stack.enter_context(
 				patch("yrp.stock.stock_ledger.make_sl_entries", return_value=ledger_result)
 			)
@@ -504,7 +364,6 @@ class TestWorkOrderClose(UnitTestCase):
 			create_adjustment = stack.enter_context(patch(f"{svc}.create_adjustment"))
 			result = close_work_order("WO-1", sd_close_reason="Sewing Shortage")
 
-		allocations.assert_not_called()
 		self.assertEqual(make_entries.call_args.args[0][0]["qty"], -200)
 		self.assertEqual(row.stock_update, 5400)
 		self.assertEqual(result, {"status": "Close", "deducted_qty": 200.0})
@@ -512,7 +371,7 @@ class TestWorkOrderClose(UnitTestCase):
 		self.assertEqual(create_adjustment.call_args.kwargs["allocations"], [])
 		comment = doc.add_comment.call_args.args
 		self.assertEqual(comment[0], "Comment")
-		self.assertIn("without cost allocation (migrated GRNs without lineage)", comment[1])
+		self.assertIn("without cost allocation (no output received on this Work Order)", comment[1])
 		self.assertIn("INPUT-VARIANT", comment[1])
 
 	def test_close_carries_unconsumed_accessory_value_into_every_received_output(self):
@@ -550,7 +409,6 @@ class TestWorkOrderClose(UnitTestCase):
 			):
 				stack.enter_context(patch(target, **kwargs))
 			stack.enter_context(patch.object(frappe.db, "sql", side_effect=_unconsumed_accessory_sql))
-			stack.enter_context(patch.object(frappe.db, "get_value", side_effect=_output_receipt))
 			stack.enter_context(patch.object(frappe, "get_doc", return_value=doc))
 			make_entries = stack.enter_context(
 				patch("yrp.stock.stock_ledger.make_sl_entries", return_value=ledger_result)
@@ -620,8 +478,7 @@ class TestWorkOrderClose(UnitTestCase):
 			patch("essdee_yrp.work_order_close._validate_wo_close"),
 			patch("essdee_yrp.work_order_close._validate_internal_transfers_complete"),
 			patch("essdee_yrp.work_order_close._apply_close_details"),
-			patch("essdee_yrp.work_order_close._has_mapped_output_lineage", return_value=True),
-			patch("essdee_yrp.work_order_close._get_excess_output_allocations", return_value=[]),
+			patch("essdee_yrp.work_order_close.get_work_order_output_allocations", return_value=[]),
 			patch("essdee_yrp.work_order_close._stock_dimension_values", return_value={}),
 			patch(
 				"essdee_yrp.work_order_close.get_job_worker_stock_variant",
@@ -648,24 +505,6 @@ class TestWorkOrderClose(UnitTestCase):
 		self.assertEqual([entry["voucher_detail_no"] for entry in entries], ["WOD-2"])
 		self.assertEqual(entries[0]["qty"], -0.1)
 		self.assertEqual(residual.stock_update, 1.2)
-
-	def test_output_sle_must_be_an_active_receipt_owned_by_mapped_grn(self):
-		output = {
-			"output_receipt_sle": "SLE-WRONG",
-			"output_voucher": "GRN-1",
-			"output_detail": "GRN-ITEM-1",
-			"output_item": "OUTPUT-VARIANT",
-		}
-		with patch.object(frappe.db, "get_value", return_value=None) as get_value:
-			with self.assertRaisesRegex(frappe.ValidationError, "active owned GRN receipt"):
-				_get_owned_output_sle(output)
-
-		filters = get_value.call_args.args[1]
-		self.assertEqual(filters["voucher_type"], "YRP Goods Received Note")
-		self.assertEqual(filters["voucher_no"], "GRN-1")
-		self.assertNotIn("voucher_detail_no", filters)
-		self.assertEqual(filters["item"], "OUTPUT-VARIANT")
-		self.assertEqual(filters["is_cancelled"], 0)
 
 	def test_repeated_close_with_no_excess_is_a_read_only_success(self):
 		doc = frappe._dict(
@@ -702,18 +541,6 @@ class TestWorkOrderClose(UnitTestCase):
 				return_value={"lot": "LOT-1", "received_type": "Accepted"},
 			),
 			patch(
-				"essdee_yrp.work_order_close._get_excess_output_allocations",
-				return_value=[
-					{
-						"output_receipt_sle": "SLE-OUTPUT-1",
-						"output_voucher": "GRN-1",
-						"output_detail": "GRN-ITEM-1",
-						"output_item": "OUTPUT-VARIANT",
-						"allocation_weight": 2,
-					}
-				],
-			),
-			patch(
 				"yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan._get_warehouse_for_supplier",
 				return_value="WH-1",
 			),
@@ -735,36 +562,19 @@ class TestWorkOrderClose(UnitTestCase):
 		doc.save.assert_not_called()
 
 
+def _output(sle, item, qty, rate):
+	return frappe._dict(output_receipt_sle=sle, output_voucher="GRN-1", output_item=item, allocation_weight=qty, rate=rate)
+
+
 def _unconsumed_accessory_sql(query, *args, **kwargs):
-	if "d.work_order_deliverable = %s" in query:
-		return []
 	if "sle.qty AS allocation_weight" in query:
-		return [
-			frappe._dict(
-				output_receipt_sle=f"SLE-{size}",
-				output_voucher="GRN-1",
-				output_detail=f"GRN-ITEM-{size}",
-				output_item=f"GARMENT-{size}",
-				allocation_weight=qty,
-			)
-			for size, qty in (("M", 4), ("L", 5))
-		]
-	return [["has-lineage"]]
-
-
-def _output_receipt(doctype, filters, *args, **kwargs):
-	return frappe._dict(item=filters["item"], qty={"SLE-M": 4, "SLE-L": 5}[filters["name"]], rate=50)
+		return [_output(f"SLE-{size}", f"GARMENT-{size}", qty, 50) for size, qty in (("M", 4), ("L", 5))]
+	return []
 
 
 def _record_excess_usage(_doc, plan):
 	plan["audit_row"] = frappe._dict(name=f"AUDIT-{plan['deliverable'].name}")
 	return plan["audit_row"]
-
-
-def _db_get_value(real_get_value, doctype, *args, **kwargs):
-	if doctype == "YRP Stock Ledger Entry":
-		return frappe._dict(item="OUTPUT-ITEM", qty=10, rate=30)
-	return real_get_value(doctype, *args, **kwargs)
 
 
 def _work_order(rows):
@@ -782,7 +592,6 @@ def _work_order(rows):
 
 
 def _close_patches(doc, *, balance=(20, 20), has_close_valuation=False):
-	real_get_value = frappe.db.get_value
 	return (
 		patch.object(frappe.db, "sql"),
 		patch("essdee_yrp.work_order_close.has_close_valuation", return_value=has_close_valuation),
@@ -803,22 +612,12 @@ def _close_patches(doc, *, balance=(20, 20), has_close_valuation=False):
 		patch("yrp.stock.stock_ledger.enqueue_voucher_repost"),
 		patch("yrp.stock.utils.close_voucher_reservations"),
 		patch(
-			"essdee_yrp.work_order_close._get_excess_output_allocations",
-			return_value=[
-				{"output_receipt_sle": "SLE-OUTPUT", "output_voucher": "GRN-1",
-				 "output_detail": "GRNI-1", "output_item": "OUTPUT-ITEM", "allocation_weight": 1}
-			],
+			"essdee_yrp.work_order_close.get_work_order_output_allocations",
+			return_value=[_output("SLE-OUTPUT", "OUTPUT-ITEM", 10, 30)],
 		),
 		patch(
 			"essdee_yrp.work_order_close._record_excess_usage",
 			side_effect=_record_excess_usage,
-		),
-		patch.object(
-			frappe.db,
-			"get_value",
-			side_effect=lambda doctype, *args, **kwargs: _db_get_value(
-				real_get_value, doctype, *args, **kwargs
-			),
 		),
 		patch(
 			"yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment.register_production_links"
@@ -839,7 +638,7 @@ class TestEssdeeWorkOrderClose(UnitTestCase):
 		precision.start()
 		self.addCleanup(precision.stop)
 
-	def test_close_fails_in_full_before_posting_when_duplicate_rows_exceed_stock(self):
+	def test_close_caps_duplicate_rows_at_their_shared_balance(self):
 		rows = [
 			frappe._dict(
 				name="DEL-1",
@@ -872,15 +671,19 @@ class TestEssdeeWorkOrderClose(UnitTestCase):
 				"yrp.stock.utils.get_conversion_factor",
 				return_value={"conversion_factor": 1, "stock_uom": "Kg"},
 			))
-			make_sl_entries = stack.enter_context(
-				patch("yrp.stock.stock_ledger.make_sl_entries")
-			)
-			with self.assertRaisesRegex(frappe.ValidationError, "requires 8.*only 2"):
-				close_work_order("WO-TEST", sd_close_reason="NA")
+			make_sl_entries = stack.enter_context(patch("yrp.stock.stock_ledger.make_sl_entries"))
+			make_sl_entries.return_value = {
+				"entries": {
+					f"wo-close:{name}": {"sle": f"SLE-{name}", "value": 20 * qty, "rate": 20}
+					for name, qty in (("DEL-1", 8), ("DEL-2", 2))
+				}
+			}
+			result = close_work_order("WO-TEST", sd_close_reason="NA")
 
-		make_sl_entries.assert_not_called()
-		self.assertEqual(rows[0].stock_update, 0)
-		self.assertEqual(rows[1].stock_update, 0)
+		self.assertEqual([entry["qty"] for entry in make_sl_entries.call_args.args[0]], [-8, -2])
+		self.assertEqual(rows[0].stock_update, 8)
+		self.assertEqual(rows[1].stock_update, 2)
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 10.0})
 
 	def test_close_uses_stock_uom_and_actual_fifo_value_for_adjustment(self):
 		row = frappe._dict(

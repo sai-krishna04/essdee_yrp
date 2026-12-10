@@ -28,7 +28,11 @@ from essdee_yrp.fabric_substitution import substitution_index
 from essdee_yrp.print_helpers import set_attribute_display_values
 
 DEFAULT_PIECE_WEIGHT_TOLERANCE = 0.003
-LAYSHEET_LOCKED_FIELDS = {"cutting_location": "Cutting Location", "is_manual_entry": "Is Manual Entry"}
+LAYSHEET_LOCKED_FIELDS = {
+	"cutting_location": "Cutting Location",
+	"is_manual_entry": "Is Manual Entry",
+	"is_simple_cutting": "Is Simple Cutting",
+}
 
 
 def _get_submitted_cutting_plan(name, permission="write"):
@@ -918,6 +922,10 @@ def get_ccr_laysheets(cutting_plan, include_bundles):
 	return laysheets
 
 
+def new_ccr_marker_row():
+	return {"used_weight": 0, "received_weight": 0, "balance_weight": 0, "total_pieces": 0, "reqd_weight": 0}
+
+
 def build_ccr(cp_doc):
 	print_panel_details = _get_recut_print_panel_details(cp_doc, "Print Panel")
 	recut_details = _get_recut_print_panel_details(cp_doc, "Recut")
@@ -939,16 +947,7 @@ def build_ccr(cp_doc):
 		for row in cls_doc.cutting_laysheet_details:
 			key = (_attribute_value(row.colour), row.cloth_type)
 			cloth_type.setdefault(_attribute_value(row.colour), row.cloth_type)
-			markers[tup_panels].setdefault(
-				key,
-				{
-					"used_weight": 0,
-					"received_weight": 0,
-					"balance_weight": 0,
-					"total_pieces": 0,
-					"reqd_weight": 0,
-				},
-			)
+			markers[tup_panels].setdefault(key, new_ccr_marker_row())
 			if key not in keys:
 				keys.append(key)
 				markers[tup_panels][key]["reqd_weight"] += cls_doc.required_pcs_weight
@@ -962,9 +961,11 @@ def build_ccr(cp_doc):
 
 		if cp_doc.is_manual_entry:
 			for row in cls_doc.cutting_laysheet_bundles:
-				key = (_attribute_value(row.colour), cloth_type[_attribute_value(row.colour)])
-				markers[tup_panels][key][_attribute_value(row.size)]["bits"] += row.quantity
-				markers[tup_panels][key]["total_pieces"] += row.quantity
+				# Simple Cutting entries may have no cloth rows; their pieces count without a cloth type.
+				key = (_attribute_value(row.colour), cloth_type.get(_attribute_value(row.colour)))
+				marker = markers[tup_panels].setdefault(key, new_ccr_marker_row())
+				marker.setdefault(_attribute_value(row.size), {"bits": 0})["bits"] += row.quantity
+				marker["total_pieces"] += row.quantity
 		sizes = {}
 
 	cp_doc_colours = {}

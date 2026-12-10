@@ -6,6 +6,7 @@
             <div class="item-input col-md-3"></div>
             <div class="lot-status-input col-md-2"></div>
             <div class="product-category-input col-md-2"></div>
+            <div class="cutting-location-input col-md-2"></div>
             <div style="padding-top:27px;">
                 <button class="btn btn-primary" @click="get_multiccr()">Show Report</button>
             </div>
@@ -331,6 +332,7 @@
 
 import {ref, onMounted, createApp} from 'vue';
 import MultiSelectListConverter from '../../components/MultiSelectListConverter.vue';
+import { load_cutting_locations } from '../../CuttingLaySheet/cuttingLocations';
 
 const colour_attribute = essdee_yrp.get_colour_attribute();
 
@@ -338,6 +340,7 @@ let lot_list = null
 let item_list = null
 let lot_status = null
 let product_category = null
+let cutting_location = null
 let root = ref(null)
 let sample_doc = ref({})
 let items = ref({})
@@ -410,6 +413,19 @@ onMounted(()=> {
         doc: sample_doc.value,
         render_input: true,
     })
+
+    $(el).find(".cutting-location-input").html("")
+    cutting_location = frappe.ui.form.make_control({
+        parent: $(el).find(".cutting-location-input"),
+        df: {
+            fieldname: "cutting_location",
+            fieldtype: "Select",
+            label: "Cutting Location",
+        },
+        doc: sample_doc.value,
+        render_input: true,
+    })
+    load_cutting_locations(cutting_location, true)
 })
 
 function get_round(value, precision){
@@ -497,6 +513,7 @@ function get_multiccr(){
                 "lot_list": lot_list_val,
                 "item_list": item_list_val,
                 "category": category,
+                "location": cutting_location.get_value(),
             },
             freeze: true,
             freeze_message: "Fetching Multi CCR Report",

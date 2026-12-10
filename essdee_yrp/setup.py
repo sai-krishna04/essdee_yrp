@@ -34,6 +34,7 @@ MRP_SCHEMA_ROLES = (
 	"HR Manager",
 	"HR User",
 	"Merch Manager",
+	"Simple Cutting User",
 	"Store Manager",
 	"T & A Admin",
 	"T & A Manager",

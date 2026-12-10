@@ -39,10 +39,8 @@ class SDYRPCuttingMarker(Document):
 		self.naming_series = "CM-.YY..MM.-.{#####}."
 
 	def before_submit(self):
-		if not self.length or not self.width:
-			frappe.throw("Enter the Values for Length and Width")
-		if not self.required_piece_weight:
-			frappe.throw("Select the panels and ratios so the Required Piece Weight can be calculated")
+		if not self.is_simple_cutting:
+			self.validate_marker_measurements()
 
 		if self.version == "V3" and len(self.cutting_marker_groups) == 0:
 			items = []
@@ -50,6 +48,12 @@ class SDYRPCuttingMarker(Document):
 				part = part.strip()
 				items.append({"group_panels": part})
 			self.set("cutting_marker_groups", items)
+
+	def validate_marker_measurements(self):
+		if not self.length or not self.width:
+			frappe.throw("Enter the Values for Length and Width")
+		if not self.required_piece_weight:
+			frappe.throw("Select the panels and ratios so the Required Piece Weight can be calculated")
 
 	def before_validate(self):
 		if not self.cutting_plan and not self.cutting_order:
@@ -64,8 +68,12 @@ class SDYRPCuttingMarker(Document):
 		self.lot = ctx.get("lot")
 		self.version = ctx.get("version") or "V3"
 		self.is_manual_entry = ctx.get("is_manual_entry") or 0
+		self.is_simple_cutting = ctx.get("is_simple_cutting") or 0
 
 		self.set_marker_details()
+		if self.is_simple_cutting:
+			self.required_piece_weight = 0
+			return
 		self.set_required_piece_weight()
 		if self.required_piece_weight:
 			min_wt = frappe.db.get_single_value("SD YRP MRP Settings", "piece_weight_min") or 0
@@ -354,7 +362,7 @@ def _web_parent_can_start(parent_doc, parent_field):
 	if parent_doc.docstatus != 1:
 		return False
 	if parent_field == "cutting_plan":
-		return parent_doc.cp_status != "Planned"
+		return parent_doc.cp_status != "Planned" or bool(parent_doc.get("is_simple_cutting"))
 	return parent_doc.co_status != "Completed"
 
 

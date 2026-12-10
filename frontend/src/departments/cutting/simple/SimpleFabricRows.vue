@@ -1,0 +1,69 @@
+<template>
+	<div class="simple-fabric">
+		<div class="simple-fabric__head">
+			<span class="simple-fabric__label">Fabric used (optional)</span>
+			<Button label="Add fabric" icon="pi pi-plus" size="small" severity="secondary" outlined @click="add" />
+		</div>
+		<div v-for="(row, index) in modelValue" :key="index" class="simple-fabric__row">
+			<label class="simple-field"><span>Cloth</span>
+				<select class="erp-native-select" :value="row.cloth_type" @change="update(index, { cloth_type: $event.target.value, dia: '' })">
+					<option value="" /><option v-for="cloth in choices(row).cloths" :key="cloth" :value="cloth">{{ cloth }}</option>
+				</select>
+			</label>
+			<label class="simple-field"><span>Colour</span>
+				<select class="erp-native-select" :value="row.colour" @change="update(index, { colour: $event.target.value, dia: '' })">
+					<option value="" /><option v-for="colour in choices(row).colours" :key="colour" :value="colour">{{ colour }}</option>
+				</select>
+			</label>
+			<label class="simple-field"><span>Dia</span>
+				<select class="erp-native-select" :value="row.dia" @change="update(index, { dia: $event.target.value })">
+					<option value="" /><option v-for="dia in choices(row).dias" :key="dia" :value="dia">{{ dia }}</option>
+				</select>
+			</label>
+			<label class="simple-field"><span>Used kg</span>
+				<InputNumber :model-value="row.used_weight" :min="0" :max-fraction-digits="3" input-class="simple-number-input" aria-label="Used kg" @update:model-value="update(index, { used_weight: $event })" />
+			</label>
+			<Button icon="pi pi-trash" severity="secondary" text aria-label="Remove fabric row" @click="remove(index)" />
+		</div>
+	</div>
+</template>
+
+<script setup>
+import Button from "primevue/button"
+import InputNumber from "primevue/inputnumber"
+
+import { fabricChoices } from "./simpleCutting.js"
+
+const props = defineProps({
+	/** Rows `{ cloth_type, colour, dia, used_weight }`. */
+	modelValue: { type: Array, default: () => [] },
+	/** The chosen Work Order's `fabric_options`. */
+	options: { type: Array, default: () => [] },
+	defaultColour: { type: String, default: "" },
+})
+const emit = defineEmits(["update:modelValue"])
+
+const choices = (row) => fabricChoices(props.options, row)
+
+function add() {
+	const cloths = fabricChoices(props.options).cloths
+	emit("update:modelValue", [...props.modelValue, { cloth_type: cloths.length === 1 ? cloths[0] : "", colour: props.defaultColour, dia: "", used_weight: null }])
+}
+
+function update(index, values) {
+	emit("update:modelValue", props.modelValue.map((row, rowIndex) => (rowIndex === index ? { ...row, ...values } : row)))
+}
+
+function remove(index) {
+	emit("update:modelValue", props.modelValue.filter((_, rowIndex) => rowIndex !== index))
+}
+</script>
+
+<style scoped>
+.simple-fabric { display: grid; gap: 8px; }
+.simple-fabric__head { display: flex; align-items: center; justify-content: space-between; }
+.simple-fabric__label { color: var(--erp-text-muted); font-size: var(--erp-font-size-min); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.simple-fabric__row { display: grid; grid-template-columns: 2fr 1.4fr 1fr 1fr auto; align-items: end; gap: 8px; }
+.simple-fabric__row :deep(.p-inputnumber) { width: 100%; }
+@media (max-width: 640px) { .simple-fabric__row { grid-template-columns: 1fr 1fr; } }
+</style>

@@ -306,9 +306,24 @@ def _split_quantity_across_outputs(quantity, outputs):
 
 def _allocate_consumed_garments(grn, work_order, ipd):
 	deliverables = list(work_order.get("deliverables") or [])
-	calculated = list(work_order.get("work_order_calculated_items") or [])
-	remaining_by_row = _remaining_by_row(calculated)
 	valuation_cache = {}
+	return [
+		_garment_plan_row(grn, work_order, deliverables, row, output, quantity, valuation_cache)
+		for output, allocations in get_packed_garment_allocations(grn, work_order, ipd)
+		for row, quantity in allocations
+	]
+
+
+def get_packed_garment_allocations(grn, work_order, ipd, remaining_by_row=None):
+	"""Split each packed output over the Work Order garment rows of its size.
+
+	``remaining_by_row`` maps calculated row names to garments still available;
+	it defaults to delivered minus received. Returns
+	``(output, [(calculated_row, quantity), ...])`` per positive output row.
+	"""
+	calculated = list(work_order.get("work_order_calculated_items") or [])
+	if remaining_by_row is None:
+		remaining_by_row = _remaining_by_row(calculated)
 	result = []
 
 	for output in grn.get("items") or []:
@@ -329,13 +344,10 @@ def _allocate_consumed_garments(grn, work_order, ipd):
 		]
 		if not rows:
 			frappe.throw(_("Work Order {0} has no {1} garment row to pack.").format(work_order.name, size))
-		for allocated_rows, quantity in _allocate_best_effort(
-			rows, output_stock_qty, remaining_by_row, ipd.is_set_item
-		):
-			result.extend(
-				_garment_plan_row(grn, work_order, deliverables, row, output, quantity, valuation_cache)
-				for row in allocated_rows
-			)
+		allocations = _allocate_best_effort(rows, output_stock_qty, remaining_by_row, ipd.is_set_item)
+		result.append(
+			(output, [(row, quantity) for allocated_rows, quantity in allocations for row in allocated_rows])
+		)
 	return result
 
 

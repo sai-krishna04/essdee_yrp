@@ -30,10 +30,12 @@ def get_detail_doc(parent_dt, parent_name):
 def validate_parent_status(parent_dt, parent_name):
 	"""Validates parent is submitted and ready for cutting."""
 	if parent_dt == "SD YRP Cutting Plan":
-		status, docstatus = frappe.get_value("SD YRP Cutting Plan", parent_name, ["cp_status", "docstatus"])
+		status, docstatus, is_simple = frappe.get_value(
+			"SD YRP Cutting Plan", parent_name, ["cp_status", "docstatus", "is_simple_cutting"]
+		)
 		if docstatus == 0:
 			frappe.throw("Cutting Plan was not Submitted")
-		if status == "Planned":
+		if status == "Planned" and not is_simple:
 			frappe.throw("Cloths Not Received in Cutting Plan")
 	else:
 		docstatus = frappe.get_value("SD YRP Cutting Order", parent_name, "docstatus")
@@ -78,6 +80,7 @@ def get_parent_context(parent_dt, parent_name):
 			"maximum_no_of_plys": doc.maximum_no_of_plys,
 			"maximum_allow_percent": doc.maximum_allow_percent,
 			"is_manual_entry": doc.is_manual_entry,
+			"is_simple_cutting": doc.is_simple_cutting,
 			"version": doc.version,
 			"production_detail": doc.production_detail,
 		}

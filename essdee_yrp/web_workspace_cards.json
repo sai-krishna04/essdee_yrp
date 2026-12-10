@@ -3,6 +3,8 @@
 	"cutting:cutting-orders",
 	"cutting:bulk-lay-sheets",
 	"cutting:lay-sheet-planner",
+	"cutting:simple-lots",
+	"cutting:work-orders",
 	"cutting:stock-transfers",
 	"cutting:reports",
 	"fabric-store:work_orders",

@@ -34,8 +34,7 @@
 				<span class="erp-field-label">Cutting location</span>
 				<select class="erp-native-select" v-model="filters.location">
 					<option value="">All locations</option>
-					<option value="Machine Cutting">Machine Cutting</option>
-					<option value="Manual Cutting">Manual Cutting</option>
+					<option v-for="location in cuttingLocations" :key="location" :value="location">{{ location }}</option>
 				</select>
 			</label>
 		</template>
@@ -88,7 +87,9 @@ import { dprFormState } from "./dailyProductionReportState.js"
 import ProductionMatrix from "./ProductionMatrix.vue"
 import ReportShell from "../../../components/reports/ReportShell.vue"
 import { formatDate, number, reportRowCount, todayIso } from "../../../components/reports/reportUtils.js"
+import { useCuttingLocations } from "./cuttingLocations.js"
 
+const cuttingLocations = useCuttingLocations()
 const summaryMode = ref(false)
 const filters = reactive(defaultFilters())
 const validationError = ref("")

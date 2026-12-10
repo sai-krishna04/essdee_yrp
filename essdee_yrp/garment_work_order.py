@@ -690,7 +690,8 @@ def _packing_rows(ipd, lot, demands):
 				"qty": quantity,
 				"set_combination": "{}",
 				"table_index": 0,
-				"row_index": demand["row_index"],
+				# Packed output has no colour, so every colour's share of a size is one receivable.
+				"row_index": 0,
 			}
 		)
 	return rows

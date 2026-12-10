@@ -134,5 +134,8 @@ class TestCuttingPlanEditorLaySheetLock(TestCase):
 	def test_submitted_plan_with_laysheets_locks_location(self):
 		payload = self.editor(True)
 		self.assertEqual(payload["fields"]["allow_on_submit_fields"], ["cutting_location"])
-		self.assertEqual(payload["fields"]["laysheet_locked_fields"], ["cutting_location", "is_manual_entry"])
+		self.assertEqual(
+			payload["fields"]["laysheet_locked_fields"],
+			["cutting_location", "is_manual_entry", "is_simple_cutting"],
+		)
 		self.assertFalse(payload["permissions"]["can_update_after_submit"])

@@ -7,6 +7,7 @@
  "engine": "InnoDB",
  "field_order": [
   "is_manual_entry",
+  "is_simple_cutting",
   "cutting_plan",
   "cutting_order",
   "lot",
@@ -189,6 +190,14 @@
    "fieldtype": "Check",
    "label": "Is Manual Entry",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "fetch_from": "cutting_plan.is_simple_cutting",
+   "fieldname": "is_simple_cutting",
+   "fieldtype": "Check",
+   "label": "Is Simple Cutting",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
@@ -200,7 +209,7 @@
    "link_fieldname": "cutting_marker"
   }
  ],
- "modified": "2026-11-17 16:24:43.897915",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP Cutting Marker",

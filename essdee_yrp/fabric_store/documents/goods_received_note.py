@@ -50,6 +50,7 @@ from essdee_yrp.garment_grn import (
 	calculate_grn_receivables,
 	get_grn_calculation_context,
 )
+from essdee_yrp.identical_receivables import merge_grn_receivable_rows
 from essdee_yrp.item_matrix import get_duplicate_row_message
 from essdee_yrp.overrides.goods_received_note import (
 	_lock_versioned_cloth_lot,
@@ -1201,6 +1202,8 @@ def save_goods_received_note(
 		matrix_source_items = (authoritative_items + missing_items) or [
 			_row_dict(row) for row in (get_empty_draft_rows(doc) or [])
 		]
+		# The editor shows identical receivables as one row; the controller splits it again.
+		matrix_source_items = merge_grn_receivable_rows(doc, matrix_source_items)
 	else:
 		frappe.has_permission("YRP Goods Received Note", ptype="create", throw=True)
 		_source, against, against_id, delivery_challan = _resolve_source(values)

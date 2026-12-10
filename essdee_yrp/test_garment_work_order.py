@@ -109,7 +109,8 @@ class TestGarmentWorkOrder(IntegrationTestCase):
 		oracles = {
 			# Main garment stages.
 			"WO-2627-00666": ("Stitching", "cut_qty", 65, 16, 16),
-			"WO-2627-00644": ("Packing", "cut_qty", 23, 15, 15),
+			# Packed boxes have no colour: one receivable per size, not per colour and size.
+			"WO-2627-00644": ("Packing", "cut_qty", 23, 5, 15),
 			# IPD extra-process and Process.is_group paths.
 			"WO-2627-00735": ("Printing", "cut_qty", 80, 80, 80),
 			"WO-2627-00855": ("Ironing and Packing", "cut_qty", 22, 16, 16),

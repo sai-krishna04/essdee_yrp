@@ -32,6 +32,11 @@ from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 
 from essdee_yrp.cloth_execution import qualifies_cloth_transaction
 from essdee_yrp.finishing.loose_piece import get_loose_piece_stock_variant
+from essdee_yrp.identical_receivables import (
+	merge_grn_receivable_rows,
+	merge_work_order_receivable_rows,
+	split_identical_receivable_rows,
+)
 from essdee_yrp.sewing.plan import is_sewing_work_order
 
 QTY_TOLERANCE = 0.0001
@@ -101,6 +106,7 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				aggregate_packing_grn_rows_for_ui(display_rows),
 				"YRP Goods Received Note",
 			)
+		display_rows = merge_grn_receivable_rows(self, display_rows)
 		if not (self.get("cutting_laysheet") or self.get("allow_non_bundle") or self.get("additional_grn")):
 			if display_rows is not self.get("items"):
 				from yrp.stock.save_stock_items import group_items_for_ui
@@ -118,6 +124,11 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 			normalize_cutting_grn_row_indexes(display_rows),
 			"YRP Goods Received Note",
 		)
+
+	def sync_vue_item_details(self):
+		super().sync_vue_item_details()
+		if getattr(self, "_action", None) in ("save", "submit"):
+			split_identical_receivable_rows(self)
 
 	def submit(self):
 		_lock_versioned_cloth_lot(self)
@@ -246,8 +257,10 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 				)
 			else:
 				plan = _calculate_new_consumption_plan(self, plan_kind)
-			if not plan and any(
-				flt(row.get("stock_qty") or row.get("quantity")) > 0 for row in self.get("items") or []
+			if (
+				not plan
+				and any(flt(row.get("stock_qty") or row.get("quantity")) > 0 for row in self.get("items") or [])
+				and not _is_simple_cutting_without_fabric(self)
 			):
 				frappe.throw(_empty_consumption_plan_message(self, plan_kind))
 			from essdee_yrp.fabric_grn import load_submitted_consumption_plan, populate_grn_deliverables
@@ -650,6 +663,14 @@ def _set_dynamic_packing_piece_uom(grn):
 		row.amount = flt(row.stock_qty) * flt(row.rate)
 
 
+def _is_simple_cutting_without_fabric(grn):
+	"""A Simple Cutting entry may record cut panels without weighing the fabric it used."""
+	laysheet = grn.get("cutting_laysheet")
+	if not laysheet or not frappe.db.get_value("SD YRP Cutting LaySheet", laysheet, "is_simple_cutting"):
+		return False
+	return not frappe.db.get_value("SD YRP Cutting LaySheet", laysheet, "total_used_weight")
+
+
 def _new_consumption_plan_kind(grn):
 	"""Return the exact Essdee planner for a regular new Work Order receipt."""
 	if (
@@ -673,10 +694,13 @@ def _new_consumption_plan_kind(grn):
 	from essdee_yrp.garment_grn import (
 		_is_identity_garment_grn,
 		_is_stitching_garment_grn,
+		_is_stitching_packing_grn,
 	)
 
 	if _is_stitching_garment_grn(grn):
 		return "stitching"
+	if _is_stitching_packing_grn(grn):
+		return "stitching_packing"
 
 	if _is_identity_garment_grn(grn):
 		return "identity"
@@ -739,6 +763,10 @@ def _calculate_new_consumption_plan(grn, plan_kind):
 		from essdee_yrp.garment_grn import calculate_stitching_consumption_plan
 
 		return calculate_stitching_consumption_plan(grn)
+	if plan_kind == "stitching_packing":
+		from essdee_yrp.garment_grn import calculate_stitching_packing_consumption_plan
+
+		return calculate_stitching_packing_consumption_plan(grn)
 	from essdee_yrp.fabric_grn import calculate_consumption_plan
 
 	return calculate_consumption_plan(grn)
@@ -795,6 +823,11 @@ def _empty_consumption_plan_message(grn, plan_kind: str) -> str:
 			"one exact Work Order receivable plus its stitching input rows for each received garment",
 			"the received garments could not be matched uniquely to their receivable references and stitching inputs",
 			"correct the Work Order receivable references and stitching input mapping, then click Calculate again",
+		),
+		"stitching packing": (
+			"Work Order garment rows for each received size plus their stitching and packing input rows",
+			"the received boxes could not be matched to delivered garment rows and their panel or accessory inputs",
+			"correct the Work Order calculated items and deliverables for this lot, then click Calculate again",
 		),
 		"fabric": (
 			f"a process input mapping for {process} in Item Production Detail {production_detail}",
@@ -977,6 +1010,7 @@ def get_work_order_defaults(work_order, delivery_challan=None):
 	defaults = get_base_work_order_defaults(work_order, delivery_challan)
 	items = _only_default_received_type(defaults.get("items") or [])
 	items = normalize_cutting_grn_row_indexes(items)
+	items = merge_work_order_receivable_rows(work_order, items)
 	defaults["items"] = items
 	defaults["item_details"] = group_items_for_ui(items, "YRP Goods Received Note")
 	return defaults
@@ -1040,6 +1074,7 @@ def get_draft_source_rows(grn):
 		)
 		rows = _pending_receivable_rows(source, existing_rows=[], delivery_challan=delivery_challan)
 		rows = normalize_cutting_grn_row_indexes(_only_default_received_type(rows))
+		rows = merge_grn_receivable_rows(grn, rows)
 	_apply_dimension_values_to_rows(rows, _get_production_group_dimensions(source))
 	apply_dimension_defaults(rows)
 	return rows

@@ -194,6 +194,7 @@
 <script setup>
 import { ref, onMounted } from 'vue';
 import { copyElementAsImage } from '../../copyElementAsImage';
+import { load_cutting_locations } from '../cuttingLocations';
 
 const colour_attribute = essdee_yrp.get_colour_attribute();
 
@@ -240,11 +241,11 @@ onMounted(() => {
             fieldtype: 'Select',
             label: "Cutting Location",
             fieldname: "cutting_location",
-            options: ['Machine Cutting', "Manual Cutting"]
         },
         doc: sample_doc.value,
         render_input: true,
     });
+    load_cutting_locations(cutting_location.value);
     item_multiselect.value = frappe.ui.form.make_control({
         parent: el.querySelector('.item-input'),
         df: {

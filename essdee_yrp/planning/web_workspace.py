@@ -58,7 +58,7 @@ def _reports_section(sewing_sections, finishing_sections):
 	groups = {
 		"cutting": any(
 			value for key, value in cutting_reports.get_report_permissions().items()
-			if key != "cutting-plans"
+			if key not in ("cutting-plans", "cutting_locations")
 		),
 		"sewing": bool(sewing_sections.get("reports")),
 		"finishing": bool(finishing_sections.get("reports")),

@@ -13,6 +13,7 @@
 			<AsyncLinkMultiSelect v-model="filters.items" doctype="Item" label="Items" placeholder="Search items…" />
 			<label><span class="erp-field-label">Status</span><select class="erp-native-select" v-model="filters.status"><option value="">All statuses</option><option value="Open">Open</option><option value="Closed">Closed</option></select></label>
 			<LinkField v-model="filters.category" doctype="SD YRP Product Category" label="Product category" placeholder="Search category…" :show-open-button="false" show-clear />
+			<label><span class="erp-field-label">Cutting location</span><select class="erp-native-select" v-model="filters.location"><option value="">All locations</option><option v-for="location in cuttingLocations" :key="location" :value="location">{{ location }}</option></select></label>
 		</template>
 
 		<template #metrics>
@@ -87,7 +88,9 @@ import ReportShell from "../../../components/reports/ReportShell.vue"
 import PasteListDialog from "../../../components/reports/PasteListDialog.vue"
 import { mergeNames } from "../../../components/reports/pasteValues.js"
 import { errorMessage, number, quantity } from "../../../components/reports/reportUtils.js"
+import { useCuttingLocations } from "./cuttingLocations.js"
 
+const cuttingLocations = useCuttingLocations()
 const filters = reactive(defaultFilters())
 const selected = reactive({ lots: [], items: [] })
 const result = reactive(emptyResult())
@@ -102,14 +105,14 @@ const hasResults = computed(() => lotEntries.value.length > 0 || itemEntries.val
 const totalPieces = computed(() => itemEntries.value.reduce((total, [, item]) => total + Number(item.total_qty || 0), 0))
 const panelGroupCount = computed(() => lotEntries.value.reduce((total, [, lot]) => total + (lot.panel_groups?.length || 0), 0))
 
-function defaultFilters() { return { lots: [], items: [], status: "Open", category: "Inner" } }
+function defaultFilters() { return { lots: [], items: [], status: "Open", category: "Inner", location: "" } }
 function emptyResult() { return { output_lots: [], output_items: [], data: {}, item_data: {} } }
 async function generate() {
 	if (!filters.lots.length && !filters.items.length && !filters.category) { error.value = "Select at least one Item or Lot, or select a Product category."; return }
 	error.value = ""
 	loading.value = true
 	try {
-		const response = await getMultiCcrReport({ open_status: filters.status, lot_list: filters.lots, item_list: filters.items, category: filters.category }) || emptyResult()
+		const response = await getMultiCcrReport({ open_status: filters.status, lot_list: filters.lots, item_list: filters.items, category: filters.category, location: filters.location }) || emptyResult()
 		Object.assign(result, emptyResult(), response)
 		selected.lots = [...filters.lots]
 		selected.items = [...filters.items]
