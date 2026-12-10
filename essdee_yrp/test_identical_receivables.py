@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import UnitTestCase
+from yrp.stock.secondary_uom import get_stored_secondary_quantities, set_secondary_quantities
 
 from essdee_yrp.garment_work_order import _aggregate_rows, _packing_rows
 from essdee_yrp.identical_receivables import (
@@ -111,6 +112,19 @@ class TestIdenticalReceivableGroups(UnitTestCase):
 			[("Accepted", 7, 8), ("Rejected", 1, -1)],
 		)
 
+	def test_merge_adds_every_secondary_uom(self):
+		work_order = _work_order((4,), (4,), sizes=("75",))
+		first, second = (_pending_row(receivable, 4) for receivable in work_order.receivables)
+		set_secondary_quantities(first, [{"uom": "Roll", "qty": 2}, {"uom": "Bag", "qty": 1}])
+		set_secondary_quantities(second, [{"uom": "Roll", "qty": 3}, {"uom": "Bag", "qty": 5}])
+
+		(merged,) = merge_identical_receivable_rows([first, second], work_order)
+
+		self.assertEqual(
+			get_stored_secondary_quantities(merged), [{"uom": "Roll", "qty": 5}, {"uom": "Bag", "qty": 6}]
+		)
+		self.assertEqual((merged.secondary_uom, merged.secondary_qty), ("Roll", 5))
+
 	def test_only_rows_sharing_an_item_on_two_receivables_can_merge(self):
 		work_order = _work_order((4, 21), (4, 21))
 		rows = [_pending_row(receivable) for receivable in work_order.receivables]
@@ -206,6 +220,25 @@ class TestIdenticalReceivableSplit(UnitTestCase):
 
 		self.assertEqual([item.secondary_qty for item in grn["items"]], [8, 8])
 		self.assertEqual([item.comments for item in grn["items"]], ["Late", ""])
+
+	def test_every_secondary_uom_is_shared_by_quantity_on_split(self):
+		work_order = _work_order((4,), (4,), sizes=("75",))
+		row = _pending_row(work_order.receivables[0], 8)
+		set_secondary_quantities(row, [{"uom": "Roll", "qty": 4}, {"uom": "Bag", "qty": 10}])
+
+		grn = FakeGoodsReceivedNote(against="YRP Work Order", against_id="WO-BOX", items=[row])
+		with (
+			patch("essdee_yrp.identical_receivables.is_merged_receivable_grn", return_value=True),
+			patch("essdee_yrp.identical_receivables.frappe.get_doc", return_value=work_order),
+			patch("essdee_yrp.identical_receivables._wo_excess_percentage", return_value=0),
+		):
+			split_identical_receivable_rows(grn)
+
+		self.assertEqual(
+			[get_stored_secondary_quantities(item) for item in grn["items"]],
+			[[{"uom": "Roll", "qty": 2}, {"uom": "Bag", "qty": 5}]] * 2,
+		)
+		self.assertEqual([item.secondary_qty for item in grn["items"]], [2, 2])
 
 
 class TestPackedReceivablesAtSource(UnitTestCase):

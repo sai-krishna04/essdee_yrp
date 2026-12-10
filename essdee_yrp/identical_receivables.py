@@ -2,6 +2,12 @@ import json
 
 import frappe
 from frappe.utils import cint, flt
+from yrp.stock.secondary_uom import (
+	QUANTITIES_FIELD,
+	add_secondary_quantities,
+	read_secondary_quantities,
+	set_secondary_quantities,
+)
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	_wo_excess_percentage,
 	get_receivable_allowance,
@@ -22,10 +28,9 @@ SUMMED_FIELDS = (
 	"stock_qty",
 	"amount",
 	"pending_quantity",
-	"secondary_qty",
 	"freight_amount",
 )
-SPLIT_FIELDS = ("secondary_qty", "freight_amount")
+SPLIT_FIELDS = ("freight_amount",)
 SKIP_GRN_FIELDS = (
 	"is_return",
 	"is_rework",
@@ -142,6 +147,7 @@ def merge_identical_receivable_rows(rows, work_order):
 		for fieldname in SUMMED_FIELDS:
 			if fieldname in target or fieldname in source:
 				target[fieldname] = flt(target.get(fieldname)) + flt(source.get(fieldname))
+		_add_secondary(target, source)
 		_add_max_receivable(target, source)
 		if not target.get("comments") and source.get("comments"):
 			target.comments = source.get("comments")
@@ -149,6 +155,28 @@ def merge_identical_receivable_rows(rows, work_order):
 		if flt(target.get("stock_qty")):
 			target.rate = flt(target.get("amount")) / flt(target.get("stock_qty"))
 	return merged
+
+
+def _has_secondary_uom(rows):
+	return any(row.get("secondary_uom") or row.get(QUANTITIES_FIELD) for row in rows)
+
+
+def _add_secondary(target, source):
+	"""Sum every secondary UOM; a bare secondary_qty without a UOM is summed as before."""
+	if _has_secondary_uom((target, source)):
+		add_secondary_quantities(target, source)
+	elif "secondary_qty" in target or "secondary_qty" in source:
+		target["secondary_qty"] = flt(target.get("secondary_qty")) + flt(source.get("secondary_qty"))
+
+
+def _get_secondary_shares(rows):
+	"""(entries summed over rows, or None, bare secondary_qty total) for splitting by quantity."""
+	if not _has_secondary_uom(rows):
+		return None, sum(flt(row.get("secondary_qty")) for row in rows)
+	merged = {}
+	for row in rows:
+		add_secondary_quantities(merged, row)
+	return read_secondary_quantities(merged), 0
 
 
 def _add_max_receivable(target, source):
@@ -235,6 +263,7 @@ def _allocated_rows(rows, group, capacity):
 		template.pop(fieldname, None)
 	totals = {fieldname: sum(flt(row.get(fieldname)) for row in rows) for fieldname in SPLIT_FIELDS}
 	comments = next((row.get("comments") for row in rows if row.get("comments")), "")
+	secondary_entries, secondary_qty = _get_secondary_shares(rows)
 	result = []
 	for index, (receivable, quantity) in enumerate(shares):
 		row = {
@@ -247,5 +276,12 @@ def _allocated_rows(rows, group, capacity):
 		}
 		for fieldname, value in totals.items():
 			row[fieldname] = value * quantity / total
+		if secondary_entries is None:
+			row["secondary_qty"] = secondary_qty * quantity / total
+		else:
+			share = [
+				{"uom": entry["uom"], "qty": entry["qty"] * quantity / total} for entry in secondary_entries
+			]
+			set_secondary_quantities(row, share)
 		result.append(row)
 	return result
