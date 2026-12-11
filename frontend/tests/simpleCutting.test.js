@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, createdLotDetail, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, toPieces } from "../src/departments/cutting/simple/simpleCutting.js"
+import { createListNavigationState, createNavigationReference, LISTED_MODIFIED, resolveListedNames } from "../src/utils/listNavigation.js"
+import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, createdLotDetail, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, followListLink, listedSnapshot, simpleWorkOrderFilters, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, toPieces } from "../src/departments/cutting/simple/simpleCutting.js"
 
 const PANELS = [{ panel: "Front", quantity: 1, is_major: 1 }, { panel: "Back", quantity: 1, is_major: 0 }, { panel: "Sleeve", quantity: 2, is_major: 0 }]
 
@@ -77,4 +78,33 @@ test("Add Lot flags lots whose IPD is not Approved without hiding them", () => {
 test("Add Lot toast names the Process Cost and the one it replaced", () => {
 	assert.equal(createdLotDetail({ work_order: "WO-1", process_cost: "PC-2", expired_process_cost: null }), "WO-1 · Process Cost PC-2")
 	assert.equal(createdLotDetail({ work_order: "WO-1", process_cost: "PC-2", expired_process_cost: "PC-1" }), "WO-1 · Process Cost PC-2, replaced PC-1")
+})
+
+test("a Simple Cutting list hands its own row order to the page for previous and next", () => {
+	const route = { name: "cutting-simple-lots", fullPath: "/cutting/simple-lots" }
+	const state = createListNavigationState({ ...listedSnapshot(route, "SD YRP Lot", ["L-3", "L-1", "L-2"], 1), targetRouteName: "cutting-simple-lot", targetParamName: "lot" })
+	assert.deepEqual(state.names, ["L-3", "L-1", "L-2"])
+	const middle = resolveListedNames({ reference: createNavigationReference(state, 1, "L-1", LISTED_MODIFIED), names: state.names })
+	assert.deepEqual([middle.previousName, middle.nextName, middle.changed], ["L-3", "L-2", false])
+	const first = resolveListedNames({ reference: createNavigationReference(state, 0, "L-3", LISTED_MODIFIED), names: state.names })
+	assert.deepEqual([first.previousName, first.nextName], [null, "L-1"])
+	const last = resolveListedNames({ reference: createNavigationReference(state, 2, "L-2", LISTED_MODIFIED), names: state.names })
+	assert.deepEqual([last.previousName, last.nextName], ["L-1", null])
+	assert.equal(resolveListedNames({ reference: createNavigationReference(state, 1, "L-9", LISTED_MODIFIED), names: state.names }).changed, true)
+})
+
+test("a plain row link click opens in place; Ctrl or Cmd click is left to the browser", () => {
+	const event = (keys = {}) => ({ ...keys, button: 0, prevented: false, preventDefault() { this.prevented = true }, stopPropagation() {} })
+	let opened = 0
+	const plain = event()
+	followListLink(plain, () => { opened += 1 })
+	assert.deepEqual([plain.prevented, opened], [true, 1])
+	const newTab = event({ ctrlKey: true })
+	followListLink(newTab, () => { opened += 1 })
+	assert.deepEqual([newTab.prevented, opened], [false, 1])
+})
+
+test("the Work Order list shows only the Simple Cutting orders the server listed", () => {
+	assert.deepEqual(simpleWorkOrderFilters([{ name: "WO-2" }, { name: "WO-1" }]), [["name", "in", ["WO-2", "WO-1"]]])
+	assert.deepEqual(simpleWorkOrderFilters([]), [["name", "in", []]])
 })

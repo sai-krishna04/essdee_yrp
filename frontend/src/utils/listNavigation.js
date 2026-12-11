@@ -53,6 +53,7 @@ export function createListNavigationState(input = {}) {
 		total: Math.max(0, Number(input.total) || 0),
 		targetRouteName: String(input.targetRouteName || ""),
 		targetParamName: String(input.targetParamName || ""),
+		names: Array.isArray(input.names) ? input.names.map(String) : [],
 	}
 }
 
@@ -126,6 +127,16 @@ export function navigationContextMatches(reference, state, routeName, currentNam
 
 export function adjacentWindowStart(index) {
 	return Math.max(0, (Number(index) || 0) - 1)
+}
+
+// Rows of a list page built from its own query, not one DocType list, carry this as their modified stamp.
+export const LISTED_MODIFIED = "listed"
+
+// Neighbours from the list page's own row order (state.names) when it is not one DocType query.
+export function resolveListedNames({ reference, names = [] } = {}) {
+	const index = Math.max(0, Number(reference?.index) || 0)
+	const rows = names.map((name) => ({ name, modified: LISTED_MODIFIED }))
+	return resolveAdjacentNames({ reference, rows: rows.slice(adjacentWindowStart(index), index + 2) })
 }
 
 export function resolveAdjacentNames({ reference, rows = [] } = {}) {

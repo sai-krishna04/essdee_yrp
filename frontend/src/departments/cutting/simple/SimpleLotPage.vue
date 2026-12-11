@@ -5,10 +5,13 @@
 			<WorkspaceLoadError v-else-if="error && !lot" :message="error" :loading="loading" @retry="load" />
 			<template v-else-if="lot">
 				<header class="simple-head">
-					<div>
-						<p class="simple-head__eyebrow">Simple Cutting · Lot</p>
-						<h1>{{ lot.lot }}</h1>
-						<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
+					<div class="simple-head__title">
+						<InlinePageNavigation title-target="simple-lot-title" show-document-navigation :current-name="String(route.params.lot || '')" document-label="Lot" :navigation-disabled="loading" />
+						<div>
+							<p class="simple-head__eyebrow">Simple Cutting · Lot</p>
+							<h1 id="simple-lot-title">{{ lot.lot }}</h1>
+							<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
+						</div>
 					</div>
 					<DocumentStatusBadge :label="lot.status" :tone="lotStatusTone(lot.status)" />
 				</header>
@@ -62,6 +65,7 @@ import { useRoute } from "vue-router"
 
 import { getSimpleLot } from "../../../api/simpleCutting.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
+import InlinePageNavigation from "../../../components/navigation/InlinePageNavigation.vue"
 import ListPageSkeleton from "../../../components/common/ListPageSkeleton.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"
 import DocumentStatusBadge from "../../../components/documents/DocumentStatusBadge.vue"
