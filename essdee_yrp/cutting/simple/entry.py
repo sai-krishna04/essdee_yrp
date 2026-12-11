@@ -194,24 +194,12 @@ def make_marker(plan, values):
 def make_laysheet(plan, marker, values):
 	laysheet = frappe.get_module(LAYSHEET_MODULE)
 	created = laysheet.create_web_laysheet(plan.name, {"cutting_marker": marker, "cutter": values.cutter})
-	sizes = get_ipd_primary_values(plan.production_detail)
-	manual_items = [
-		{
-			"colour": values.colour,
-			"major_colour": values.major_colour,
-			"set_colour": values.set_colour,
-			"shade": "A",
-			"quantity": qty,
-			"multipliers": {name: int(name == size) for name in sizes},
-		}
-		for size, qty in values.sizes.items()
-	]
 	laysheet.save_web_laysheet_details(
 		cutting_plan=plan.name,
 		cutting_laysheet=created["name"],
 		cloth_details=values.fabric,
 		accessory_details=[],
-		manual_items=manual_items,
+		manual_items=get_manual_items(values, get_ipd_primary_values(plan.production_detail)),
 	)
 	laysheet.get_cut_sheet_data(
 		created["name"],
@@ -224,6 +212,24 @@ def make_laysheet(plan, marker, values):
 		nowdate(),
 	)
 	return frappe.get_doc("SD YRP Cutting LaySheet", created["name"])
+
+
+def get_manual_items(values, sizes):
+	"""One bundle row per distinct quantity; sizes cut in the same quantity share it."""
+	sizes_by_quantity = {}
+	for size, qty in values.sizes.items():
+		sizes_by_quantity.setdefault(qty, set()).add(size)
+	return [
+		{
+			"colour": values.colour,
+			"major_colour": values.major_colour,
+			"set_colour": values.set_colour,
+			"shade": "A",
+			"quantity": qty,
+			"multipliers": {name: int(name in quantity_sizes) for name in sizes},
+		}
+		for qty, quantity_sizes in sizes_by_quantity.items()
+	]
 
 
 def post_entry(cls_doc, wo, user):
