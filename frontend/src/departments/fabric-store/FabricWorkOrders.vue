@@ -36,6 +36,7 @@ import { approveCloseRequests, getWorkOrderClosePermission } from "../../api/pla
 import ListView from "../../components/common/ListView.vue"
 import DocumentStatusBadge from "../../components/documents/DocumentStatusBadge.vue"
 import { openListDocument } from "../../router/listDocumentNavigation.js"
+import { WORK_ORDER_COLUMN_LABELS, WORK_ORDER_DEFAULT_COLUMNS, WORK_ORDER_STATUS_OPTIONS } from "./workOrderListColumns.js"
 
 const props = defineProps({
 	capability: { type: Object, required: true },
@@ -45,21 +46,9 @@ const props = defineProps({
 })
 
 const router = useRouter()
-const defaultColumns = ["supplier", "item", "lot", "status"]
-const columnLabels = { supplier: "Supplier / Location" }
-const statusOptions = [
-	"Draft",
-	"Submitted",
-	"Partially Delivered",
-	"Fully Delivered",
-	"Partially Received",
-	"Fully Received",
-	"Partially Billed",
-	"Fully Billed",
-	"Close Request",
-	"Closed",
-	"Cancelled",
-]
+const defaultColumns = WORK_ORDER_DEFAULT_COLUMNS
+const columnLabels = WORK_ORDER_COLUMN_LABELS
+const statusOptions = WORK_ORDER_STATUS_OPTIONS
 
 /** Approves pending Close Requests; the server reports orders that are not pending as failures. */
 const APPROVE_CLOSE = {

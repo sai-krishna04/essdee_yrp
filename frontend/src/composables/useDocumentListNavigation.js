@@ -8,6 +8,7 @@ import {
 	navigationContextMatches,
 	readNavigationState,
 	resolveAdjacentNames,
+	resolveListedNames,
 	writeNavigationState,
 } from "../utils/listNavigation.js"
 
@@ -59,6 +60,7 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 	}
 
 	async function fetchAdjacent(reference, state) {
+		if (state.names.length) return resolveListedNames({ reference, names: state.names })
 		const rows = await getList(state.doctype, {
 			fields: ["name", "modified"],
 			filters: state.filters,

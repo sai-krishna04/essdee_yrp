@@ -2,6 +2,7 @@
 .simple-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .simple-head__eyebrow { margin: 0; color: var(--erp-accent-ink); font-size: var(--erp-font-size-min); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .simple-head h1 { margin: 2px 0; font-size: 24px; }
+.simple-head__title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .simple-head p { margin: 0; color: var(--erp-text-muted); font-size: var(--erp-font-size-caption); }
 .simple-search { position: relative; max-width: 360px; }
 .simple-search i { position: absolute; top: 50%; left: 11px; color: var(--erp-text-subtle); transform: translateY(-50%); }

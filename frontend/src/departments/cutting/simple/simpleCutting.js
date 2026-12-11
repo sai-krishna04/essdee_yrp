@@ -47,6 +47,35 @@ export function lotTransferPayload(rows, serverRows) {
 		.filter((row) => row.qty > 0)
 }
 
+/** A plain click on a row link opens it with list navigation; Ctrl/Cmd/Shift-click keeps the browser's new tab. */
+export function followListLink(event, open) {
+	if (event.ctrlKey || event.metaKey || event.shiftKey || event.button) {
+		event.stopPropagation()
+		return
+	}
+	event.preventDefault()
+	event.stopPropagation()
+	open()
+}
+
+/** List filter for the Simple Cutting Work Orders: the unit's own orders and the stitching orders of its lots. */
+export function simpleWorkOrderFilters(workOrders) {
+	return [["name", "in", (workOrders || []).map((row) => row.name)]]
+}
+
+/** List navigation snapshot of a Simple Cutting list, so its pages step through `names` in list order. */
+export function listedSnapshot(route, doctype, names, index) {
+	return {
+		sourceRouteName: route.name,
+		sourceFullPath: route.fullPath,
+		doctype,
+		names,
+		globalIndex: index,
+		pageSize: Math.max(names.length, 1),
+		total: names.length,
+	}
+}
+
 /** Ordered − cut per colour × size, from the Order tab rows. */
 export function balanceToCut(order) {
 	return (order?.rows || []).map((row) => ({
