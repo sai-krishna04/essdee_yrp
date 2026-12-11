@@ -599,6 +599,7 @@ doc_events = {
 		"after_insert": "essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_bulk_lay_sheets.sd_yrp_cutting_bulk_lay_sheets.record_delivery_challan",
 		"onload": "essdee_yrp.delivery_challan_hooks.onload",
 		"before_validate": [
+			"essdee_yrp.cutting.simple.config.skip_secondary_uom",
 			"essdee_yrp.delivery_challan_hooks.before_validate",
 			"essdee_yrp.fabric_store.documents.delivery_challan.validate_location_addresses",
 		],
@@ -631,6 +632,7 @@ doc_events = {
 	"YRP Goods Received Note": {
 		"before_print": "essdee_yrp.print_helpers.prepare_print_document",
 		"before_validate": [
+			"essdee_yrp.cutting.simple.config.skip_secondary_uom",
 			"essdee_yrp.packing_hooks.set_grn_includes_packing",
 			# Calculated-input availability is intentionally not a Draft Save
 			# validation. EssdeeGoodsReceivedNote.before_submit locks the Work

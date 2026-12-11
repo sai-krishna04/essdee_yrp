@@ -1,4 +1,5 @@
 import json
+import unittest
 from unittest.mock import patch
 
 import frappe
@@ -7,7 +8,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, nowdate
 
 from essdee_yrp.bulk_work_order import new_work_order
-from essdee_yrp.cutting.simple import add_lot, close, entry, lot_transfer, lot_workspace
+from essdee_yrp.cutting.simple import add_lot, close, config, entry, lot_transfer, lot_workspace
 from essdee_yrp.cutting.simple.config import add_cut_bundle_cancelled_lot, get_cancelled_lots
 from essdee_yrp.cutting.simple.test_fixtures import (
 	ensure_cutting_units,
@@ -23,6 +24,49 @@ CHENGAPALLI = "Cutting Unit Chengapalli"
 USER = "simplecut.test.kunnathur@essdee.test"
 ALL_PANELS = ["Front", "Back", "Sleeve"]
 ADD_LOT_SAVEPOINT = "simple_cutting_add_lot"
+
+
+def laysheet_module():
+	return frappe.get_module(entry.LAYSHEET_MODULE)
+
+
+class TestSimpleManualItems(unittest.TestCase):
+	def manual_items(self, quantities):
+		values = frappe._dict(colour="Black", major_colour="Black", set_colour=None, sizes=quantities)
+		return entry.get_manual_items(values, ["S", "M", "L"])
+
+	def test_same_quantity_sizes_share_one_row(self):
+		rows = self.manual_items({"S": 100, "M": 100, "L": 100})
+		self.assertEqual(
+			[(row["quantity"], row["multipliers"]) for row in rows], [(100, {"S": 1, "M": 1, "L": 1})]
+		)
+
+	def test_different_quantities_get_separate_rows(self):
+		rows = self.manual_items({"S": 100, "M": 100, "L": 50})
+		self.assertEqual(
+			[(row["quantity"], row["multipliers"]) for row in rows],
+			[(100, {"S": 1, "M": 1, "L": 0}), (50, {"S": 0, "M": 0, "L": 1})],
+		)
+
+
+class TestSimpleSecondaryUom(unittest.TestCase):
+	def flagged(self, doc, simple):
+		doc = frappe._dict(doc, flags=frappe._dict())
+		with patch.object(config, "is_simple_work_order", return_value=simple) as check:
+			config.skip_secondary_uom(doc)
+		return check.call_args.args[0], bool(doc.flags.ignore_secondary_mandatory)
+
+	def test_simple_work_order_dc_and_grn_skip_secondary_check(self):
+		self.assertEqual(self.flagged({"work_order": "WO-1"}, True), ("WO-1", True))
+		self.assertEqual(
+			self.flagged({"against": "YRP Work Order", "against_id": "WO-2"}, True), ("WO-2", True)
+		)
+
+	def test_other_work_orders_keep_secondary_check(self):
+		self.assertEqual(self.flagged({"work_order": "WO-1"}, False), ("WO-1", False))
+		self.assertEqual(
+			self.flagged({"against": "Purchase Order", "against_id": "PO-1"}, False), (False, False)
+		)
 
 
 class TestSimpleCutting(IntegrationTestCase):
@@ -83,6 +127,15 @@ class TestSimpleCutting(IntegrationTestCase):
 		grn = frappe.get_doc("YRP Goods Received Note", cls.goods_received_note)
 		quantities = {row.item_variant.split("-")[-3]: row.quantity for row in grn.items}
 		self.assertEqual(quantities, {"Front": 24, "Back": 24, "Sleeve": 48})
+
+	def test_entry_same_quantity_sizes_share_one_bundle_row(self):
+		cls = self.laysheet(self.make_entry(sizes=[{"size": "M", "qty": 2}, {"size": "L", "qty": 2}]))
+		self.assertEqual(
+			len(laysheet_module().fetch_manual_item_details(cls.cutting_laysheet_manual_items, cls.name)), 1
+		)
+		bundles = {(row.size, row.part): row.quantity for row in cls.cutting_laysheet_bundles}
+		self.assertEqual(len(bundles), 6)
+		self.assertEqual(set(bundles.values()), {2})
 
 	def test_entry_unticked_panels_only_front(self):
 		cls = self.laysheet(self.make_entry(panels=["Front"]))

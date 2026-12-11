@@ -43,6 +43,21 @@ def is_cutting_work_order(work_order_doc):
 	return bool(process) and work_order_doc.process_name == process
 
 
+def is_simple_work_order(work_order):
+	"""A submitted cutting Work Order with a Simple Cutting unit."""
+	if not work_order or not frappe.db.exists("YRP Work Order", work_order):
+		return False
+	doc = frappe.get_cached_doc("YRP Work Order", work_order)
+	return is_cutting_work_order(doc) and bool(get_unit_location(doc.supplier))
+
+
+def skip_secondary_uom(doc, method=None):
+	"""Simple Cutting does not track secondary UOM, so its DCs and GRNs skip the Roll/Bag check."""
+	work_order = doc.get("work_order") or (doc.get("against") == "YRP Work Order" and doc.get("against_id"))
+	if is_simple_work_order(work_order):
+		doc.flags.ignore_secondary_mandatory = True
+
+
 def get_simple_work_order(lot, work_order):
 	"""The submitted simple cutting Work Order of the lot; callers check Simple Cutting access first."""
 	if not frappe.db.exists("YRP Work Order", work_order):
