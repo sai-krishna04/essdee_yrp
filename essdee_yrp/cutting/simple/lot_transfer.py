@@ -28,6 +28,7 @@ def make_lot_transfer(lot, to_lot, rows):
 			}
 		)
 		doc.set("items", items)
+		doc.flags.ignore_secondary_mandatory = True
 		doc.insert()
 		doc.submit()
 		frappe.db.set_value(doc.doctype, doc.name, "owner", user, update_modified=False)
