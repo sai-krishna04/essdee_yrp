@@ -5,12 +5,12 @@
 		<div v-else class="erp-table-wrap">
 			<table class="erp-data-table simple-table">
 				<thead>
-					<tr><th>Date</th><th>Lay No</th><th>WO</th><th>Cutter</th><th>Colour</th><th>Size × Qty (pcs)</th><th>Panels</th><th class="erp-number">Fabric kg</th><th>GRN</th><th>Status</th><th /></tr>
+					<tr><th class="erp-number">S.No</th><th>Date</th><th>WO</th><th>Cutter</th><th>Colour</th><th>Size × Qty (pcs)</th><th>Panels</th><th class="erp-number">Fabric kg</th><th>GRN</th><th>Cancel Entry</th></tr>
 				</thead>
 				<tbody>
-					<tr v-for="entry in entries" :key="entry.laysheet" :class="{ 'simple-row--cancelled': entry.status === 'Cancelled' }">
+					<tr v-for="(entry, index) in entries" :key="entry.laysheet" :class="{ 'simple-row--cancelled': entry.status === 'Cancelled' }">
+						<td class="erp-number">{{ index + 1 }}</td>
 						<td>{{ formatDisplayDate(entry.posting_date) }}</td>
-						<td><DocumentLink doctype="SD YRP Cutting LaySheet" :name="entry.laysheet" :label="`Lay ${entry.lay_no}`" /></td>
 						<td>{{ entry.work_order }}</td>
 						<td>{{ entry.cutter || "—" }}</td>
 						<td>{{ colourLabel(entry) }}</td>
@@ -18,8 +18,11 @@
 						<td>{{ (entry.panels || []).join(", ") }}</td>
 						<td class="erp-number">{{ Number(entry.fabric_kg) ? formatNumber(entry.fabric_kg, 2) : "—" }}</td>
 						<td><DocumentLink v-if="entry.grn" doctype="YRP Goods Received Note" :name="entry.grn" /><template v-else>—</template></td>
-						<td><DocumentStatusBadge :label="entry.status" /></td>
-						<td><Button v-if="canCancelEntry(entry)" label="Cancel" size="small" severity="danger" outlined @click="confirm(entry)" /></td>
+						<td>
+							<Button v-if="canCancelEntry(entry)" label="Cancel" size="small" severity="danger" outlined @click="confirm(entry, index + 1)" />
+							<DocumentStatusBadge v-else-if="entry.status === 'Cancelled'" label="Cancelled" />
+							<template v-else>—</template>
+						</td>
 					</tr>
 				</tbody>
 			</table>
@@ -58,15 +61,17 @@ const emit = defineEmits(["changed"])
 const toast = useToast()
 const confirmVisible = ref(false)
 const selected = ref(null)
+const selectedNumber = ref(0)
 const cancelling = ref(false)
 const error = ref("")
 
 const colourLabel = (entry) => (entry.major_colour && entry.major_colour !== entry.colour ? `${entry.colour} (${entry.major_colour})` : entry.colour)
 const sizesText = (entry) => (entry.sizes || []).map((row) => `${row.size} × ${formatNumber(row.qty)}`).join(", ")
-const confirmMessage = computed(() => (selected.value ? `Cancel Lay ${selected.value.lay_no} (${selected.value.colour}, ${sizesText(selected.value)})?` : ""))
+const confirmMessage = computed(() => (selected.value ? `Cancel entry ${selectedNumber.value} (${selected.value.colour}, ${sizesText(selected.value)})?` : ""))
 
-function confirm(entry) {
+function confirm(entry, number) {
 	selected.value = entry
+	selectedNumber.value = number
 	error.value = ""
 	confirmVisible.value = true
 }
@@ -76,7 +81,7 @@ async function cancelEntry() {
 	error.value = ""
 	try {
 		const payload = await cancelSimpleEntry(selected.value.laysheet)
-		toast.add({ severity: "success", summary: `Lay ${selected.value.lay_no} cancelled`, detail: "GRN, LaySheet and Marker cancelled; plan kept.", life: 4000 })
+		toast.add({ severity: "success", summary: `Entry ${selectedNumber.value} cancelled`, detail: "GRN, LaySheet and Marker cancelled; plan kept.", life: 4000 })
 		confirmVisible.value = false
 		emit("changed", payload)
 	} catch (reason) {

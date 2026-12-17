@@ -41,3 +41,11 @@ export function closeSimpleCutting(workOrder, fabricUsed) {
 export function makeLotTransfer(lot, toLot, rows) {
 	return callMethod(`${SIMPLE}.lot_transfer.make_lot_transfer`, { lot, to_lot: toLot, rows })
 }
+
+export function getProcessPreview(lot, process, pieces) {
+	return callRead(`${SIMPLE}.process_work_order.get_process_preview`, { lot, process, pieces })
+}
+
+export function createProcessWorkOrder(lot, values, pieces, accessories) {
+	return callMethod(`${SIMPLE}.process_work_order.create_process_work_order`, { lot, process: values.process, from_location: values.fromLocation, supplier: values.supplier, rate: values.rate, expected_delivery_date: values.expectedDeliveryDate, pieces, make_dc: values.makeDc ? 1 : 0, accessories })
+}

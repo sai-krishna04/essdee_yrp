@@ -25,6 +25,8 @@ def create_simple_entry(
 	check_simple_user()
 	wo = get_simple_work_order(lot, work_order)
 	frappe.db.sql("SELECT name FROM `tabYRP Work Order` WHERE name = %s FOR UPDATE", (wo.name,))
+	if wo.is_process_cost_pending:
+		frappe.throw(_("Update the Process Cost of Work Order {0} before making a cutting entry.").format(wo.name))
 	with as_system_user() as user:
 		check_fabric_delivered(wo)
 		values = get_entry_values(wo, cutter, colour, sizes, uom, panels, major_colour, set_colour, fabric)

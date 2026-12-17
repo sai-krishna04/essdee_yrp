@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import frappe
 
+from essdee_yrp.cutting.compacting.process_cost import ROLE as COMPACTING_ROLE
 from essdee_yrp.cutting.simple.config import get_user_simple_suppliers
 from essdee_yrp.fabric_store.web_workspace import get_stock_transfers_section
 
@@ -46,6 +47,11 @@ def get_capabilities() -> dict[str, dict]:
 	simple = {"can_read": bool(get_user_simple_suppliers()), "can_create": False}
 	capabilities["simple-lots"] = simple
 	capabilities["work-orders"] = dict(simple)
+	roles = set(frappe.get_roles())
+	capabilities["compacting-dcs"] = {
+		"can_read": bool(roles & {COMPACTING_ROLE, "System Manager"}),
+		"can_create": False,
+	}
 	stock_transfers = get_stock_transfers_section()
 	if stock_transfers:
 		capabilities["stock-transfers"] = {"can_read": True, "can_create": False, **stock_transfers}

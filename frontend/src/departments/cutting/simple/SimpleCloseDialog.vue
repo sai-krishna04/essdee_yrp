@@ -65,7 +65,7 @@ async function close() {
 	saving.value = true
 	try {
 		const result = await closeSimpleCutting(props.workOrder, rows.value.map((row) => ({ deliverable_row: row.deliverable_row, used: Number(row.used || 0) })))
-		const summary = result?.status === "Close Request" ? `Close Request raised for ${props.workOrder}` : `${props.workOrder} closed`
+		const summary = `${props.workOrder} closed`
 		toast.add({ severity: "success", summary, life: 5000 })
 		emit("saved", result?.lot)
 		emit("update:visible", false)

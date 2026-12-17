@@ -18,6 +18,7 @@ from essdee_yrp.cutting.simple.config import (
 	is_cutting_work_order,
 )
 from essdee_yrp.garment_work_order import calculate_garment_work_order
+from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 from essdee_yrp.wo_assignment.process_cost import PROCESS_COST, create_lot_process_cost
 
 PAGE_LENGTH = 20
@@ -25,7 +26,7 @@ PAGE_LENGTH = 20
 
 @frappe.whitelist()
 def search_addable_lots(search=None):
-	"""Lots whose IPD has a cutting process and no cutting Work Order at a Simple Cutting unit yet."""
+	"""Lots whose IPD has a cutting process and no priced cutting Work Order at a Simple Cutting unit yet."""
 	check_simple_user()
 	taken = get_lots_with_simple_work_order()
 	rows = frappe.db.sql(
@@ -54,7 +55,7 @@ def search_addable_lots(search=None):
 
 
 def get_lots_with_simple_work_order():
-	return list({row.lot for row in get_simple_cutting_work_orders()})
+	return list({row.lot for row in get_simple_cutting_work_orders() if not row.process_cost_pending})
 
 
 def get_simple_cutting_work_orders(lot=None):
@@ -68,7 +69,14 @@ def get_simple_cutting_work_orders(lot=None):
 	rows = frappe.get_all(
 		"YRP Work Order",
 		filters=filters,
-		fields=["name", "lot", "supplier", "process_name", "production_detail"],
+		fields=[
+			"name",
+			"lot",
+			"supplier",
+			"process_name",
+			"production_detail",
+			f"{PROCESS_COST_PENDING_FIELD} as process_cost_pending",
+		],
 		order_by="creation",
 	)
 	return [row for row in rows if is_cutting_work_order(row)]
@@ -82,6 +90,9 @@ def create_lot_work_order(lot, supplier, rate=None):
 		frappe.throw(_("{0} is not a Simple Cutting unit.").format(supplier))
 	if flt(rate) <= 0:
 		frappe.throw(_("Enter a Rate greater than 0."))
+	pending = get_pending_work_order(lot, supplier)
+	if pending:
+		return {"lot": lot, "work_order": pending, **set_pending_process_cost(pending, rate)}
 	lot_doc = get_lot(lot)
 	header = frappe._dict(
 		process_name=get_cutting_process(lot_doc.production_detail),
@@ -105,6 +116,37 @@ def create_lot_work_order(lot, supplier, rate=None):
 	work_order = frappe.get_doc("YRP Work Order", work_order.name)
 	work_order.submit()
 	return {"lot": lot, "work_order": work_order.name, **cost}
+
+
+def get_pending_work_order(lot, supplier):
+	"""The lot's compacting Work Order waiting for its Process Cost; it must be at `supplier`."""
+	pending = [row for row in get_simple_cutting_work_orders(lot) if row.process_cost_pending]
+	if not pending:
+		return None
+	if pending[0].supplier != supplier:
+		frappe.throw(
+			_("Lot {0} was sent to {1} by the compacting unit. Add it under {1}.").format(
+				lot, pending[0].supplier
+			)
+		)
+	return pending[0].name
+
+
+def set_pending_process_cost(work_order, rate):
+	"""Approve the Lot's Process Cost at `rate`, price the submitted Work Order with it and clear Process Cost Pending."""
+	frappe.db.get_value("YRP Work Order", work_order, "name", for_update=True)
+	doc = frappe.get_doc("YRP Work Order", work_order)
+	doc.check_permission("read")
+	if doc.docstatus != 1 or not doc.is_process_cost_pending:
+		frappe.throw(_("Work Order {0} is not waiting for a Process Cost.").format(frappe.bold(work_order)))
+	cost = ensure_process_cost(doc, flt(rate))
+	doc.set(PROCESS_COST_PENDING_FIELD, 0)
+	doc.set_receivable_process_costs(require_approved=True)
+	for row in doc.receivables:
+		row.db_update()
+	doc.db_set({"process_cost": doc.process_cost, PROCESS_COST_PENDING_FIELD: 0})
+	doc.add_comment("Info", _("Process Cost {0} set at rate {1}.").format(doc.process_cost, flt(rate)))
+	return cost
 
 
 def ensure_process_cost(work_order, rate):

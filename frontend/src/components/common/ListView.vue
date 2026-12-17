@@ -13,7 +13,7 @@
 			<div class="list-title-block">
 				<span v-if="eyebrow" class="list-eyebrow erp-page-header__eyebrow">{{ eyebrow }}</span>
 				<div class="list-title-line">
-					<InlinePageNavigation v-if="navigationEnabled" :show-back="false" />
+					<InlinePageNavigation v-if="navigationEnabled" :show-back="hasLockedLayout" />
 					<div>
 						<h1 :id="headingId">{{ title || doctype }}</h1>
 						<p v-if="subtitle" class="erp-page-header__description">{{ subtitle }}</p>
@@ -521,6 +521,7 @@ import {
 import DocumentConfirmationDialog from "../documents/DocumentConfirmationDialog.vue"
 import DocumentStatusBadge from "../documents/DocumentStatusBadge.vue"
 import InlinePageNavigation from "../navigation/InlinePageNavigation.vue"
+import { lockedDepartment } from "../../router/departmentLock.js"
 import ListPageSkeleton from "./ListPageSkeleton.vue"
 import {
 	activeCurrencyReferences,
@@ -592,6 +593,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(["row-click", "loaded", "selection-change", "update:advancedFilters"])
+/** A layout hides the Workspaces link, so its list pages keep a back arrow to the layout home. */
+const hasLockedLayout = Boolean(lockedDepartment)
 const route = useRoute()
 const headingId = computed(() => `${props.doctype.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-list-title`)
 

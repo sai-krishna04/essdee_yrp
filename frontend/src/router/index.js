@@ -37,6 +37,7 @@ const FabricWorkOrder = () => import("../departments/FabricWorkOrder.vue")
 const SimpleLotList = () => import("../departments/cutting/simple/SimpleLotList.vue")
 const SimpleLotPage = () => import("../departments/cutting/simple/SimpleLotPage.vue")
 const SimpleWorkOrderList = () => import("../departments/cutting/simple/SimpleWorkOrderList.vue")
+const CompactingDcList = () => import("../departments/cutting/compacting/CompactingDcList.vue")
 const FabricWorkOrderEditorPage = () => import("../departments/FabricWorkOrderEditorPage.vue")
 const FabricDeliveryChallan = () => import("../departments/FabricDeliveryChallan.vue")
 const FabricGoodsReceivedNote = () => import("../departments/FabricGoodsReceivedNote.vue")
@@ -488,6 +489,11 @@ const routes = [
 	{ path: "/cutting/simple-lots", name: "cutting-simple-lots", component: SimpleLotList },
 	{ path: "/cutting/simple-lots/:lot", name: "cutting-simple-lot", component: SimpleLotPage },
 	{ path: "/cutting/work-orders", name: "cutting-work-orders", component: SimpleWorkOrderList },
+	{ path: "/cutting/compacting-dcs", name: "cutting-compacting-dcs", component: CompactingDcList },
+	{
+		path: "/cutting/compacting-dcs/:workOrderId", name: "cutting-compacting-work-order", component: FabricWorkOrder,
+		props: { backTo: "/cutting/compacting-dcs", backLabel: "Cutting DC", viewRouteName: "cutting-compacting-work-order", showEditorActions: false },
+	},
 	{
 		path: "/cutting/work-orders/new", name: "cutting-work-order-new", component: FabricWorkOrderEditorPage,
 		props: { backTo: "/cutting/work-orders", backLabel: "Work Orders", listRouteName: "cutting-work-orders", viewRouteName: "cutting-work-order" },

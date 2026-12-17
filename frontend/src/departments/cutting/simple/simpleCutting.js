@@ -1,3 +1,5 @@
+import { openListDocument } from "../../../router/listDocumentNavigation.js"
+
 /** Pure helpers for the Simple Cutting Lot page. */
 
 const PRECISION = 1000
@@ -95,10 +97,11 @@ export function closeRowResult(row) {
 	}
 }
 
-const LOT_STATUS_TONES = { Cutting: "warning", Closed: "success" }
+const LOT_STATUS_TONES = { Cutting: "warning", Closed: "success", "Not Started": "neutral" }
 
+/** Cutting progress keeps its tone; a later process (e.g. Stitching) shows as info. */
 export function lotStatusTone(status) {
-	return LOT_STATUS_TONES[status] || "neutral"
+	return LOT_STATUS_TONES[status] || (status ? "info" : "neutral")
 }
 
 /** Quantity text: "—" for no value, else en-IN grouping with `digits` fixed decimals when given. */
@@ -139,4 +142,78 @@ export function addableLotOptions(rows) {
 export function createdLotDetail(result) {
 	const expired = result.expired_process_cost ? `, replaced ${result.expired_process_cost}` : ""
 	return `${result.work_order} · Process Cost ${result.process_cost}${expired}`
+}
+
+/** Opens `name` from a list of `doctype` rows so its page offers back to this list and prev/next through it. */
+export function openFromList(router, route, { doctype, filters, orderBy, names, name, routeName, paramName, backPath }) {
+	const index = names.indexOf(name)
+	const snapshot = index < 0 ? null : { sourceRouteName: String(route.name), sourceFullPath: backPath || route.fullPath, doctype, filters, sortField: "creation", sortOrder: "desc", orderBy, pageSize: names.length || 1, globalIndex: index, total: names.length }
+	return openListDocument(router, { name }, snapshot, { routeName, paramName })
+}
+
+/** Create Work Order needs a process, both suppliers, a rate above 0, a delivery date and pieces: one above 0, none negative or above its balance; accessories none negative. */
+export function canSaveProcessWorkOrder(values, pieceSections, accessorySections = []) {
+	if (!(values?.process && values?.fromLocation && values?.supplier && Number(values?.rate) > 0 && values?.expectedDeliveryDate)) return false
+	const pieces = gridCells(pieceSections)
+	if (!pieces.some((cell) => Number(cell.qty) > 0)) return false
+	if (pieces.some((cell) => Number(cell.qty) < 0 || Number(cell.qty) > Number(cell.required_qty))) return false
+	return !values.makeDc || gridCells(accessorySections).every((cell) => !(Number(cell.qty) < 0))
+}
+
+function gridCells(sections) {
+	return (sections || []).flatMap((section) => section.lines.flatMap((line) => Object.values(line.cells)))
+}
+
+/** One box per row on the size grid, starting at the row's `required_qty`, or 0 with `startAtZero`. */
+export function quantityGrid(rows, primary, startAtZero = false, keep = []) {
+	return deliverableGrid(rows, primary, keep).map((section) => ({
+		...section,
+		lines: section.lines.map((line) => ({ ...line, cells: Object.fromEntries(Object.entries(line.cells).map(([column, cellRows]) => [column, { ...cellRows[0], qty: startAtZero ? 0 : cellRows[0].required_qty }])) })),
+	}))
+}
+
+/** The lot's cut pieces as a colour × size grid (the `colour` column always shown); each box starts at its balance. */
+export function pieceGrid(pieces, primary, colour = "") {
+	return quantityGrid((pieces || []).map((row) => ({ ...row, uom: "Pcs", required_qty: row.balance })), primary, false, colour ? [colour] : [])
+}
+
+export function piecePayload(sections) {
+	return gridCells(sections).map((cell) => ({ source_row: cell.source_row, qty: Number(cell.qty) || 0 }))
+}
+
+/** Accessories as a size grid starting at 0, keeping quantities already typed in `previous`. */
+export function accessoryGrid(rows, primary, previous = [], colour = "") {
+	const typed = new Map(gridCells(previous).map((cell) => [`${cell.item_variant}|${cell.set_combination}`, cell.qty]))
+	const sections = quantityGrid(rows, primary, true, colour ? [colour] : [])
+	for (const cell of gridCells(sections)) cell.qty = typed.get(`${cell.item_variant}|${cell.set_combination}`) ?? 0
+	return sections
+}
+
+export function accessoryPayload(sections) {
+	return gridCells(sections).map((cell) => ({ item_variant: cell.item_variant, set_combination: cell.set_combination, qty: Number(cell.qty) || 0 }))
+}
+
+/** Deliverables as a size grid per item: `primary` values become columns, the other changing attributes (and `keep` ones always) name the lines, and each cell lists its rows. */
+export function deliverableGrid(rows, primary, keep = []) {
+	const sections = new Map()
+	for (const row of rows || []) {
+		const item = row.item || row.item_variant
+		if (!sections.has(item)) sections.set(item, { item, uom: row.uom || "", rows: [] })
+		sections.get(item).rows.push(row)
+	}
+	return [...sections.values()].map((section) => {
+		const names = [...new Set(section.rows.flatMap((row) => Object.keys(row.attributes || {})))].filter((name) => name !== primary).sort()
+		const attributes = names.filter((name) => keep.includes(name) || new Set(section.rows.map((row) => row.attributes?.[name] ?? "")).size > 1)
+		const columns = []
+		const lines = new Map()
+		for (const row of section.rows) {
+			const column = row.attributes?.[primary] || "Qty"
+			if (!columns.includes(column)) columns.push(column)
+			const label = attributes.map((name) => row.attributes?.[name] || "—").join(" · ")
+			if (!lines.has(label)) lines.set(label, { label, cells: {} })
+			const cells = lines.get(label).cells
+			cells[column] = [...(cells[column] || []), row]
+		}
+		return { item: section.item, uom: section.uom, attributes, columns, lines: [...lines.values()] }
+	})
 }

@@ -284,13 +284,13 @@ class TestSimpleCutting(IntegrationTestCase):
 				self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 2}])
 			)
 
-	def test_non_manager_close_files_a_close_request(self):
+	def test_non_manager_close_closes_directly(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		result = close.close_simple_cutting(
 			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 15}])
 		)
-		self.assertEqual(result["status"], "Close Request")
-		self.assertAlmostEqual(flt(self.deliverable().stock_update), 3)
+		self.assertEqual(result["status"], "Close")
+		self.assertAlmostEqual(flt(self.deliverable().stock_update), 15)
 
 	def test_report_location_filter_separates_units(self):
 		from essdee_yrp.cutting.reports import get_cut_sheet_report

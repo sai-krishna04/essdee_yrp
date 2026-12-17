@@ -28,6 +28,8 @@ from essdee_yrp.api.work_order import (
 	get_fabric_deliverable_context,
 	get_work_order_selection_context,
 )
+from essdee_yrp.cutting.compacting.process_cost import can_update_process_cost
+from essdee_yrp.cutting.simple.config import as_system_user, closes_as_unit
 from essdee_yrp.fabric_store.documents.common import (
 	assert_expected_modified,
 	filter_authorized_capabilities,
@@ -40,6 +42,7 @@ from essdee_yrp.garment_work_order import (
 	calculate_garment_work_order,
 	get_garment_work_order_context,
 )
+from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 from essdee_yrp.rework_work_order import get_rework_source_rows
 from essdee_yrp.time_and_action.tracking import update_expected_date
 from essdee_yrp.work_order_actions import (
@@ -366,7 +369,15 @@ def _load_action_context(doc) -> dict:
 def _close_context(doc, action_context: Mapping) -> dict:
 	if cint(doc.docstatus) != 1 or doc.get("open_status") == "Close" or not action_context:
 		return {}
-	return get_close_permission() or {}
+	return get_work_order_close_permission(doc)
+
+
+def get_work_order_close_permission(doc) -> dict:
+	"""Close permission for this Work Order; a Simple Cutting unit's own cutting Work Order closes like a manager's."""
+	permission = dict(get_close_permission() or {})
+	if not permission.get("is_close_manager") and closes_as_unit(doc):
+		permission.update(is_close_manager=True, closes_as_unit=True)
+	return permission
 
 
 def _capability_candidates(
@@ -390,8 +401,10 @@ def _capability_candidates(
 		action_context.get("can_make_delivery_challan")
 		and _target_create_permission("YRP Delivery Challan", adapter)
 	)
+	is_process_cost_pending = bool(docstatus == 1 and doc.get(PROCESS_COST_PENDING_FIELD))
 	can_create_grn = bool(
 		action_context.get("can_make_goods_received_note")
+		and not is_process_cost_pending
 		and _target_create_permission("YRP Goods Received Note", adapter)
 	)
 	can_create_rework = bool(
@@ -469,6 +482,10 @@ def _capability_candidates(
 			"label": _("Make DC"),
 			"eligible": can_create_dc,
 			"source_context": {"work_order": doc.name},
+		},
+		"update_process_cost": {
+			"label": _("Update Process Cost"),
+			"eligible": bool(is_process_cost_pending and can_update_process_cost()),
 		},
 		"create_goods_received_note": {
 			"label": _("Make GRN"),
@@ -832,7 +849,7 @@ def _assert_open_submitted(doc) -> None:
 
 
 def _assert_close_command(doc, command: str) -> None:
-	permission = get_close_permission() or {}
+	permission = get_work_order_close_permission(doc)
 	if not permission.get("approver_role"):
 		frappe.throw(_("Configure Work Order Closing Approver Role in YRP Settings."))
 	is_manager = bool(permission.get("is_close_manager"))
@@ -901,7 +918,7 @@ def execute_work_order_command(
 
 	if command == "get_close_context":
 		can_read_debits = _target_read_permission("YRP Debit")
-		permission = get_close_permission()
+		permission = get_work_order_close_permission(doc)
 		return {
 			"summary": _summary(doc, fetch_summary_details),
 			"recuts": _close_recuts(doc.name),
@@ -974,12 +991,16 @@ def execute_work_order_command(
 				debit_document=payload.get("debit_document") or None,
 				on_close=1,
 			)
-		close_work_order(
-			name,
-			sd_close_reason=payload.get("close_reason"),
-			close_other_reason=payload.get("close_other_reason"),
-			close_remarks=payload.get("close_remarks"),
-		)
+		close_values = {
+			"sd_close_reason": payload.get("close_reason"),
+			"close_other_reason": payload.get("close_other_reason"),
+			"close_remarks": payload.get("close_remarks"),
+		}
+		if get_work_order_close_permission(doc).get("closes_as_unit"):
+			with as_system_user():
+				close_work_order(name, **close_values)
+		else:
+			close_work_order(name, **close_values)
 	elif command == "reopen":
 		reopen_work_order(name)
 	elif command == "create_debit":

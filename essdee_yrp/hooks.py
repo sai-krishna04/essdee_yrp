@@ -48,6 +48,7 @@ fixtures = [
 				"in",
 				[
 					"Blogger",
+					"Compacting User",
 					"Custom User Dashboard Manager",
 					"DocType Reader",
 					"FG Item Manager",
@@ -639,7 +640,10 @@ doc_events = {
 			"essdee_yrp.purchase_order_lots.validate_grn_lots",
 			"essdee_yrp.cutting.movement.validate_transaction_link",
 		],
-		"validate": "essdee_yrp.cutting.movement.validate_return_movement",
+		"validate": [
+			"essdee_yrp.cutting.movement.validate_return_movement",
+			"essdee_yrp.cutting.compacting.process_cost.validate_grn_process_cost",
+		],
 		"before_submit": "essdee_yrp.cutting.movement.validate_movement_required",
 		"before_cancel": [
 			"essdee_yrp.cutting.movement.before_cancel",

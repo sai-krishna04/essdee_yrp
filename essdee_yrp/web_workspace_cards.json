@@ -5,6 +5,7 @@
 	"cutting:lay-sheet-planner",
 	"cutting:simple-lots",
 	"cutting:work-orders",
+	"cutting:compacting-dcs",
 	"cutting:stock-transfers",
 	"cutting:reports",
 	"fabric-store:work_orders",

@@ -20,11 +20,13 @@ test("every page back button uses the shared accent BackLink", () => {
 	assert.match(read("components/DepartmentPage.vue"), /<BackLink :to="backTo" :label="backLabel" \/>/)
 })
 
-test("list, launcher, report and dashboard headers hide Back because the module sidebar navigates", () => {
+test("list, launcher, report and dashboard headers hide Back because the module sidebar navigates; lists keep it under a layout", () => {
 	const navigation = read("components/navigation/InlinePageNavigation.vue")
 	assert.match(navigation, /<nav v-if="inline && showBack"/)
 	assert.match(navigation, /showBack: \{ type: Boolean, default: true \}/)
-	assert.match(read("components/common/ListView.vue"), /<InlinePageNavigation v-if="navigationEnabled" :show-back="false" \/>/)
+	const listView = read("components/common/ListView.vue")
+	assert.match(listView, /<InlinePageNavigation v-if="navigationEnabled" :show-back="hasLockedLayout" \/>/)
+	assert.match(listView, /const hasLockedLayout = Boolean\(lockedDepartment\)/)
 	for (const path of [
 		"components/common/WorkspaceLauncher.vue",
 		"components/reports/ReportShell.vue",

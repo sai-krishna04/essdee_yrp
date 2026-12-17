@@ -91,3 +91,32 @@ def as_system_user():
 	finally:
 		session.user = user
 		frappe.local.role_permissions, frappe.local.user_perms = cached
+
+
+def closes_as_unit(work_order_doc):
+	"""A Simple Cutting User closes directly, without a Close Request, their unit's cutting Work Order and the Work Orders Simple Cutting made from their unit's lots."""
+	units = get_user_simple_suppliers()
+	if work_order_doc.get("supplier") in units and get_unit_location(work_order_doc.supplier):
+		return is_cutting_work_order(work_order_doc)
+	return bool(
+		is_made_by_simple_cutting(work_order_doc) and has_unit_cutting_work_order(work_order_doc.lot, units)
+	)
+
+
+def is_made_by_simple_cutting(work_order_doc):
+	owner = work_order_doc.get("owner")
+	return owner != "Administrator" and ROLE in frappe.get_roles(owner)
+
+
+def has_unit_cutting_work_order(lot, units):
+	"""The lot has a submitted Work Order at one of `units` that is a cutting Work Order."""
+	if not lot or not units:
+		return False
+	for name in frappe.get_all(
+		"YRP Work Order", filters={"lot": lot, "supplier": ["in", units], "docstatus": 1}, pluck="name"
+	):
+		if get_unit_location(
+			frappe.db.get_value("YRP Work Order", name, "supplier")
+		) and is_cutting_work_order(frappe.get_doc("YRP Work Order", name)):
+			return True
+	return False

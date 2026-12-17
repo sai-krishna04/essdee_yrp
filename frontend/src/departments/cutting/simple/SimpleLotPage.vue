@@ -4,13 +4,17 @@
 			<ListPageSkeleton v-if="loading && !lot" />
 			<WorkspaceLoadError v-else-if="error && !lot" :message="error" :loading="loading" @retry="load" />
 			<template v-else-if="lot">
+				<InlinePageNavigation show-document-navigation :current-name="lot.lot" document-label="Lot" title-target="simple-lot-title" />
 				<header class="simple-head">
 					<div>
 						<p class="simple-head__eyebrow">Simple Cutting · Lot</p>
-						<h1>{{ lot.lot }}</h1>
+						<h1 id="simple-lot-title">{{ lot.lot }}</h1>
 						<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
 					</div>
-					<DocumentStatusBadge :label="lot.status" :tone="lotStatusTone(lot.status)" />
+					<div class="simple-head__actions">
+						<Button v-if="permissions.can_create_work_order" label="Create Work Order" icon="pi pi-plus" size="small" @click="createVisible = true" />
+						<DocumentStatusBadge :label="lot.status" :tone="lotStatusTone(lot.status)" />
+					</div>
 				</header>
 				<Tabs v-model:value="activeTab" class="erp-tabs">
 					<TabList>
@@ -18,14 +22,13 @@
 						<Tab v-if="permissions.can_entry" value="entry">Make Entry</Tab>
 						<Tab value="entries">Entries <span class="simple-count">{{ activeEntries }}</span></Tab>
 						<Tab value="summary">Summary</Tab>
+						<Tab value="work-orders">Work Orders <span class="simple-count">{{ (lot.simple_work_orders || []).length }}</span></Tab>
 					</TabList>
 					<TabPanels>
 						<TabPanel value="order">
 							<div class="simple-info-cards">
 								<div v-for="card in infoCards" :key="card.label" class="simple-info-card"><span>{{ card.label }}</span><strong>{{ card.value || "—" }}</strong></div>
 							</div>
-							<div class="simple-section-head"><h2>Cutting Work Order</h2></div>
-							<div class="simple-actions"><SimpleWorkOrderChip v-for="row in lot.work_orders || []" :key="row.name" :work-order="row" /></div>
 							<div class="simple-section-head"><h2>Piece order</h2><span>Pieces per colour × size, with cut qty (complete garments) beside</span></div>
 							<SimpleQuantityGrid :sizes="lot.sizes" :rows="lot.order?.rows || []" :totals="lot.order?.totals" show-cut />
 						</TabPanel>
@@ -38,10 +41,12 @@
 							<SimpleQuantityGrid :sizes="lot.sizes" :rows="balanceRows" />
 						</TabPanel>
 						<TabPanel value="entries"><SimpleEntriesTable :entries="lot.entries || []" @changed="apply" /></TabPanel>
+						<TabPanel value="work-orders"><SimpleLotWorkOrders :lot="lot.lot" :work-orders="lot.simple_work_orders || []" /></TabPanel>
 						<TabPanel value="summary"><SimpleLotSummary :lot="lot" @transfer="transferVisible = true" @close="openClose" /></TabPanel>
 					</TabPanels>
 				</Tabs>
 				<SimpleEntryDialog v-model:visible="entryVisible" :lot="lot" @saved="entrySaved" />
+				<SimpleProcessWorkOrderDialog v-model:visible="createVisible" :lot="lot.lot" @created="workOrderCreated" />
 				<SimpleLotTransferDialog v-model:visible="transferVisible" :lot="lot" @saved="apply" />
 				<SimpleCloseDialog v-model:visible="closeVisible" :work-order="closeWorkOrder" :deliverables="lot.close?.[closeWorkOrder] || []" @saved="apply" />
 			</template>
@@ -62,6 +67,7 @@ import { useRoute } from "vue-router"
 
 import { getSimpleLot } from "../../../api/simpleCutting.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
+import InlinePageNavigation from "../../../components/navigation/InlinePageNavigation.vue"
 import ListPageSkeleton from "../../../components/common/ListPageSkeleton.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"
 import DocumentStatusBadge from "../../../components/documents/DocumentStatusBadge.vue"
@@ -69,8 +75,10 @@ import SimpleCloseDialog from "./SimpleCloseDialog.vue"
 import SimpleEntriesTable from "./SimpleEntriesTable.vue"
 import SimpleEntryDialog from "./SimpleEntryDialog.vue"
 import SimpleLotSummary from "./SimpleLotSummary.vue"
+import SimpleLotWorkOrders from "./SimpleLotWorkOrders.vue"
 import SimpleLotTransferDialog from "./SimpleLotTransferDialog.vue"
 import SimpleQuantityGrid from "./SimpleQuantityGrid.vue"
+import SimpleProcessWorkOrderDialog from "./SimpleProcessWorkOrderDialog.vue"
 import SimpleWorkOrderChip from "./SimpleWorkOrderChip.vue"
 import { balanceToCut, lotStatusTone } from "./simpleCutting.js"
 import "./simple.css"
@@ -80,9 +88,10 @@ const toast = useToast()
 const lot = ref(null)
 const loading = ref(true)
 const error = ref("")
-const activeTab = ref("order")
+const activeTab = ref(route.query.tab || "order")
 const entryVisible = ref(false)
 const transferVisible = ref(false)
+const createVisible = ref(false)
 const closeVisible = ref(false)
 const closeWorkOrder = ref("")
 
@@ -122,6 +131,11 @@ function entrySaved(payload, workOrder) {
 	activeTab.value = "entries"
 }
 
+async function workOrderCreated() {
+	await load()
+	activeTab.value = "work-orders"
+}
+
 function openClose(workOrder) {
 	closeWorkOrder.value = workOrder
 	closeVisible.value = true
@@ -138,5 +152,6 @@ watch(() => route.params.lot, (value) => { if (value) load() }, { immediate: tru
 .simple-entry-card { display: grid; gap: 12px; padding: 16px; }
 .simple-entry-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .simple-entry-card__head h2 { margin: 0; font-size: 16px; }
+.simple-head__actions { display: flex; align-items: center; gap: 10px; }
 :deep(.p-tabpanel) { display: grid; gap: var(--erp-space-3); }
 </style>

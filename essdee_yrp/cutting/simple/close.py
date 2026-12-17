@@ -1,7 +1,6 @@
 import frappe
 from frappe import _
 from frappe.utils import escape_html, flt
-from yrp.yrp.doctype.yrp_work_order.yrp_work_order import _is_wo_close_manager
 
 from essdee_yrp.cutting.simple import summary
 from essdee_yrp.cutting.simple.config import as_system_user, check_simple_user, get_simple_work_order
@@ -20,13 +19,12 @@ def close_simple_cutting(work_order, fabric_used):
 	if wo.open_status != "Open":
 		frappe.throw(_("Work Order {0} is {1}.").format(wo.name, wo.open_status))
 	frappe.db.sql("SELECT name FROM `tabYRP Work Order` WHERE name = %s FOR UPDATE", (wo.name,))
-	is_manager = _is_wo_close_manager()
 	row = next(row for row in get_lot_work_orders(lot) if row.name == wo.name)
 	with as_system_user():
 		rows = get_used_rows(summary.get_close_rows(lot, row), frappe.parse_json(fabric_used) or [])
 		release_unused_fabric(wo.name, rows)
 		add_close_comment(wo.name, rows)
-		status = close(wo.name, is_manager)
+		status = close(wo.name)
 	return {"status": status, "lot": get_simple_lot(lot)}
 
 
@@ -78,13 +76,8 @@ def add_close_comment(work_order, rows):
 	)
 
 
-def close(work_order, is_manager):
-	if is_manager:
-		from essdee_yrp.work_order_close import close_work_order
+def close(work_order):
+	"""Close directly; the unit's close needs no Close Request approval."""
+	from essdee_yrp.work_order_close import close_work_order
 
-		return close_work_order(work_order, sd_close_reason="NA")["status"]
-	doc = frappe.get_doc("YRP Work Order", work_order)
-	doc.open_status = "Close Request"
-	doc.sd_close_reason = "NA"
-	doc.save(ignore_permissions=True)
-	return doc.open_status
+	return close_work_order(work_order, sd_close_reason="NA")["status"]

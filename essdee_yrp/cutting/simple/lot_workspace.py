@@ -15,17 +15,26 @@ from essdee_yrp.cutting.simple.config import (
 	get_user_simple_suppliers,
 	is_cutting_work_order,
 )
+from essdee_yrp.cutting.simple.process_work_order import get_lot_simple_work_orders
 from essdee_yrp.ipd_attribute_links import major_stitching_value
+from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 
 
 def get_unit_work_orders(filters=None):
-	"""Cutting Work Orders of the Simple Cutting units; submitted unless `filters` set docstatus."""
+	"""Cutting Work Orders of the Simple Cutting units; submitted unless `filters` set docstatus.
+
+	A compacting Work Order waiting for its Process Cost stays out until the unit adds its lot."""
 	suppliers = get_user_simple_suppliers()
 	if not suppliers:
 		return []
 	rows = frappe.get_all(
 		"YRP Work Order",
-		filters={"docstatus": 1, "supplier": ["in", suppliers], **(filters or {})},
+		filters={
+			"docstatus": 1,
+			"supplier": ["in", suppliers],
+			PROCESS_COST_PENDING_FIELD: 0,
+			**(filters or {}),
+		},
 		fields=[
 			"name",
 			"lot",
@@ -63,7 +72,10 @@ def get_simple_lots(search=None):
 	lots = {}
 	for row in get_unit_work_orders(filters):
 		lots.setdefault(row.lot, []).append(row)
-	return {"lots": [get_lot_card(lot, rows) for lot, rows in lots.items()], "suppliers": get_user_units()}
+	order = frappe.get_all(
+		"SD YRP Lot", filters={"name": ["in", list(lots)]}, order_by="creation desc, name desc", pluck="name"
+	)
+	return {"lots": [get_lot_card(lot, lots[lot]) for lot in order], "suppliers": get_user_units()}
 
 
 def get_user_units():
@@ -89,16 +101,39 @@ def get_lot_card(lot, work_orders):
 		"work_orders": [row.name for row in work_orders],
 		"entries": len(laysheets),
 		"last_entry_date": laysheets[0].posting_date if laysheets else None,
-		"status": get_lot_status(work_orders, len(laysheets)),
+		"status": get_lot_status(lot, work_orders, len(laysheets)),
 		"order_qty": sum(flt(row.quantity) for row in order),
 		"cut_qty": sum(flt(row.cut_qty) for row in order),
 	}
 
 
-def get_lot_status(work_orders, entry_count):
+def get_lot_status(lot, work_orders, entry_count):
+	"""The process of the lot's current Work Order after cutting, else its cutting progress."""
+	current = get_current_process(lot, work_orders)
+	if current:
+		return current
 	if all(row.open_status == "Close" for row in work_orders):
 		return "Closed"
 	return "Cutting" if entry_count else "Not Started"
+
+
+def get_current_process(lot, cutting_work_orders):
+	"""Process of the newest open Work Order made after the lot's cutting Work Order."""
+	if not cutting_work_orders:
+		return None
+	return frappe.db.get_value(
+		"YRP Work Order",
+		{
+			"lot": lot,
+			"docstatus": 1,
+			"open_status": "Open",
+			"is_rework": 0,
+			"name": ["not in", [row.name for row in cutting_work_orders]],
+			"creation": [">", min(row.creation for row in cutting_work_orders)],
+		},
+		"process_name",
+		order_by="creation desc",
+	)
 
 
 @frappe.whitelist()
@@ -166,7 +201,9 @@ def build_lot(lot, work_orders):
 		"lot": lot,
 		"item": lot_doc.item,
 		"production_detail": ipd.name,
-		"status": get_lot_status(work_orders, len([row for row in entries if row["status"] != "Cancelled"])),
+		"status": get_lot_status(
+			lot, work_orders, len([row for row in entries if row["status"] != "Cancelled"])
+		),
 		"is_set_item": cint(ipd.is_set_item),
 		"work_orders": [get_work_order_row(row) for row in work_orders],
 		"sizes": sizes,
@@ -180,7 +217,8 @@ def build_lot(lot, work_orders):
 		"lot_transfers": summary.get_lot_transfers(lot),
 		"transfer_rows": summary.get_transfer_rows(lot, work_orders),
 		"close": {row.name: summary.get_close_rows(lot, row) for row in work_orders},
-		"permissions": get_permissions(work_orders),
+		"permissions": {**get_permissions(work_orders), "can_create_work_order": bool(ipd.stiching_process)},
+		"simple_work_orders": get_lot_simple_work_orders(lot),
 	}
 
 
