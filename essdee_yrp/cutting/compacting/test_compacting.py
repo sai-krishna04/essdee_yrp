@@ -84,8 +84,10 @@ class TestCompactingAddLot(IntegrationTestCase):
 		self.assertEqual({row.cost for row in work_order.receivables}, {0})
 		challan = frappe.get_doc("YRP Delivery Challan", result["delivery_challan"])
 		self.assertEqual(
-			(challan.docstatus, challan.from_location, challan.supplier), (1, FROM_LOCATION, SUPPLIER)
+			(challan.docstatus, challan.from_location, challan.supplier), (0, FROM_LOCATION, SUPPLIER)
 		)
+		if challan.is_internal_unit:
+			self.assertEqual(challan.transfer_complete, 0)
 		delivered = {row.item_variant: row.delivered_quantity for row in challan.items}
 		expected = {row["item_variant"]: round(row["required_qty"] * 0.5, 3) for row in self.deliverables}
 		self.assertEqual(delivered, expected)
@@ -204,6 +206,31 @@ class TestCompactingRules(UnitTestCase):
 				entry.create_simple_entry("LOT-1", "WO-1", "Cutter", "Red", "{}", "Piece", "[]")
 		lock.assert_called_once()
 		system_user.assert_not_called()
+
+	def test_compacting_make_delivery_challan_saves_as_draft(self):
+		wo = frappe._dict(name="WO-CMP-1")
+		dc_rows = [{"item_variant": "Jersey-20", "set_combination": "{}"}]
+		with (
+			patch(
+				"essdee_yrp.work_order_actions.get_delivery_challan_defaults",
+				return_value={"items": dc_rows},
+			),
+			patch.object(
+				add_lot,
+				"get_single_location_options",
+				return_value={"warehouse": "WH-1", "address": "ADDR-1"},
+			),
+			patch.object(add_lot, "group_items_for_ui", return_value=[{"items": dc_rows}]),
+			patch(
+				"essdee_yrp.fabric_store.documents.delivery_challan.save_delivery_challan",
+				return_value={"record": {"name": "DC-DRAFT-1"}},
+			) as save_dc,
+		):
+			name = add_lot.make_delivery_challan(wo, "Compact Unit", {("Jersey-20", "{}"): 12.5})
+
+		self.assertEqual(name, "DC-DRAFT-1")
+		self.assertEqual(save_dc.call_args.kwargs["submit"], False)
+		self.assertEqual(dc_rows[0]["delivered_quantity"], 12.5)
 
 
 class _Pending(EssdeeWorkOrder):

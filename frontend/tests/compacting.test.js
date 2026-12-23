@@ -50,3 +50,18 @@ test("the Cutting DC list shows only Work Orders made by Compacting Users", asyn
 	assert.deepEqual(compactingWorkOrderFilters(["compact@example.com"]), [["owner", "in", ["compact@example.com"]], ["docstatus", "<", 2]])
 	assert.deepEqual(compactingWorkOrderFilters([])[0], ["owner", "in", [""]])
 })
+
+test("saving the Cutting DC Add Lot popup navigates to the drafted Delivery Challan", async () => {
+	const { readFileSync } = await import("node:fs")
+	const list = readFileSync(new URL("../src/departments/cutting/compacting/CompactingDcList.vue", import.meta.url), "utf8")
+	const router = readFileSync(new URL("../src/router/index.js", import.meta.url), "utf8")
+	const { webDocumentRoute } = await import("../src/router/webDocumentRoutes.js")
+	assert.match(list, /@created="handleCreated"/)
+	assert.match(list, /name:\s*"cutting-compacting-delivery-challan"/)
+	assert.match(list, /deliveryChallanId:\s*result\.delivery_challan/)
+	assert.match(router, /path:\s*"\/cutting\/compacting-dcs\/delivery-challans\/:deliveryChallanId"/)
+	assert.equal(
+		webDocumentRoute("YRP Delivery Challan", "DC-001", "/web/cutting/compacting-dcs"),
+		"/cutting/compacting-dcs/delivery-challans/DC-001",
+	)
+})

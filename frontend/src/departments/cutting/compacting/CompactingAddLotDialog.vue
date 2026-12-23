@@ -33,6 +33,7 @@ import { ref, watch } from "vue"
 
 import { createCompactingLot, getCompactingLotDeliverables, searchCompactingLots } from "../../../api/compacting.js"
 import LinkField from "../../../components/common/LinkField.vue"
+import { getDefaultFromSupplier } from "../../../utils/supplierPreference.js"
 import CompactingDeliverablesMatrix from "./CompactingDeliverablesMatrix.vue"
 import { canSaveCompactingLot, createdDetail, deliverableRows, quantityPayload } from "./compacting.js"
 import "../simple/simple.css"
@@ -42,7 +43,7 @@ const emit = defineEmits(["update:visible", "created"])
 
 const toast = useToast()
 const lot = ref("")
-const fromLocation = ref("")
+const fromLocation = ref(getDefaultFromSupplier())
 const supplier = ref("")
 const rows = ref([])
 const loadingRows = ref(false)
@@ -84,7 +85,7 @@ watch(
 	(visible) => {
 		if (!visible) return
 		lot.value = ""
-		fromLocation.value = ""
+		fromLocation.value = getDefaultFromSupplier()
 		supplier.value = ""
 		rows.value = []
 		error.value = ""

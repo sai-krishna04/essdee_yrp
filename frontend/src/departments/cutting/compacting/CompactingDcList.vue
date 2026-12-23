@@ -31,7 +31,7 @@
 				</template>
 			</ListView>
 		</div>
-		<CompactingAddLotDialog v-model:visible="adding" @created="listVersion += 1" />
+		<CompactingAddLotDialog v-model:visible="adding" @created="handleCreated" />
 	</DepartmentPage>
 </template>
 
@@ -60,6 +60,16 @@ const filters = computed(() => compactingWorkOrderFilters(users.value))
 
 function openWorkOrder(row, snapshot) {
 	return openListDocument(router, row, snapshot, { routeName: "cutting-compacting-work-order", paramName: "workOrderId" })
+}
+
+function handleCreated(result) {
+	listVersion.value += 1
+	if (result?.delivery_challan) {
+		return router.push({
+			name: "cutting-compacting-delivery-challan",
+			params: { deliveryChallanId: result.delivery_challan },
+		})
+	}
 }
 
 async function load() {

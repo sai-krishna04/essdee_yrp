@@ -83,7 +83,7 @@ def get_popup_rows(rows):
 
 @frappe.whitelist(methods=["POST"])
 def create_compacting_lot(lot, from_location, supplier, quantities):
-	"""Submit the lot's cutting Work Order with Process Cost Pending and a DC of the entered quantities."""
+	"""Submit the lot's cutting Work Order with Process Cost Pending and create a draft DC of the entered quantities."""
 	check_compacting_user()
 	quantities = get_entered_quantities(quantities)
 	for location in (from_location, supplier):
@@ -151,7 +151,7 @@ def make_work_order(lot_doc, from_location, supplier):
 
 
 def make_delivery_challan(work_order, from_location, quantities):
-	"""Submit a DC of the Work Order with the popup quantities on its deliverable rows."""
+	"""Create a draft DC of the Work Order with the popup quantities on its deliverable rows."""
 	from essdee_yrp.fabric_store.documents.delivery_challan import save_delivery_challan
 	from essdee_yrp.work_order_actions import get_delivery_challan_defaults
 
@@ -171,21 +171,4 @@ def make_delivery_challan(work_order, from_location, quantities):
 		"from_address": location["address"],
 		"item_details": group_items_for_ui(rows, DELIVERY_CHALLAN),
 	}
-	name = save_delivery_challan(values, submit=True)["record"]["name"]
-	complete_internal_transfer(name)
-	return name
-
-
-def complete_internal_transfer(delivery_challan):
-	"""Receive an internal-unit DC at once, so its Work Order never waits on Complete Transfer."""
-	from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import make_dc_completion
-
-	from essdee_yrp.cutting.simple.config import as_system_user
-
-	if not frappe.db.get_value("YRP Delivery Challan", delivery_challan, "is_internal_unit"):
-		return None
-	with as_system_user():
-		stock_entry = frappe.get_doc("YRP Stock Entry", make_dc_completion(delivery_challan))
-		stock_entry.flags.allow_from_dc = True
-		stock_entry.submit()
-	return stock_entry.name
+	return save_delivery_challan(values, submit=False)["record"]["name"]
