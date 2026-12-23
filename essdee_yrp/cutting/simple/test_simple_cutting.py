@@ -239,7 +239,7 @@ class TestSimpleCutting(IntegrationTestCase):
 		pending = flt(self.deliverable().pending_quantity)
 		frappe.set_user("Administrator")
 		result = close.close_simple_cutting(
-			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 15}])
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 0}])
 		)
 		row = self.deliverable()
 		self.assertEqual(result["status"], "Close")
@@ -248,11 +248,40 @@ class TestSimpleCutting(IntegrationTestCase):
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 0)
 		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "open_status"), "Close")
 
+	def test_close_after_lot_transfer_with_remaining_stock(self):
+		self.make_entry(fabric=self.fabric_used(3))
+		to_lot = frappe.get_all("SD YRP Lot", filters={"name": ["!=", self.lot]}, pluck="name", limit=1)[0]
+		lot_transfer.make_lot_transfer(
+			self.lot,
+			to_lot,
+			json.dumps(
+				[
+					{
+						"item": self.fabric.item_variant,
+						"warehouse": self.fixture.warehouse,
+						"received_type": self.fabric.received_type,
+						"qty": 5,
+					}
+				]
+			),
+		)
+		pending = flt(self.deliverable().pending_quantity)
+		frappe.set_user("Administrator")
+		result = close.close_simple_cutting(
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 2}])
+		)
+		row = self.deliverable()
+		self.assertEqual(result["status"], "Close")
+		self.assertAlmostEqual(flt(row.stock_update), 13)
+		self.assertAlmostEqual(flt(row.pending_quantity), pending + 7)
+		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 2)
+		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "open_status"), "Close")
+
 	def test_close_with_leftover_kept_in_lot(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		frappe.set_user("Administrator")
 		close.close_simple_cutting(
-			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 15}])
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 5}])
 		)
 		self.assertAlmostEqual(flt(self.deliverable().stock_update), 15)
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 5)
@@ -262,7 +291,7 @@ class TestSimpleCutting(IntegrationTestCase):
 		self.make_entry(fabric=self.fabric_used(3))
 		frappe.set_user("Administrator")
 		result = close.close_simple_cutting(
-			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 15}])
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 5}])
 		)
 		group = next(row for row in result["lot"]["summary"]["groups"] if row["title"] == "Main fabric")
 		self.assertAlmostEqual(group["rows"][0]["totals"]["delivered"], 20)
@@ -277,20 +306,33 @@ class TestSimpleCutting(IntegrationTestCase):
 		units = [row["name"] for row in lot_workspace.get_simple_work_orders()["suppliers"]]
 		self.assertIn(frappe.db.get_value("YRP Work Order", self.work_order, "supplier"), units)
 
+	def test_close_remaining_above_balance_or_negative_rejected(self):
+		self.make_entry(fabric=self.fabric_used(3))
+		with self.assertRaisesRegex(frappe.ValidationError, "exceeds"):
+			close.close_simple_cutting(
+				self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 18}])
+			)
+		with self.assertRaisesRegex(frappe.ValidationError, "negative"):
+			close.close_simple_cutting(
+				self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": -1}])
+			)
+
 	def test_close_used_below_entries_rejected(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		with self.assertRaisesRegex(frappe.ValidationError, "below"):
 			close.close_simple_cutting(
-				self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 2}])
+				self.work_order,
+				fabric_used=json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 2}]),
 			)
 
 	def test_non_manager_close_closes_directly(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		result = close.close_simple_cutting(
-			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 15}])
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 5}])
 		)
 		self.assertEqual(result["status"], "Close")
 		self.assertAlmostEqual(flt(self.deliverable().stock_update), 15)
+		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 5)
 
 	def test_report_location_filter_separates_units(self):
 		from essdee_yrp.cutting.reports import get_cut_sheet_report

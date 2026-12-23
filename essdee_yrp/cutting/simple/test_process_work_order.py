@@ -39,15 +39,87 @@ class TestProcessQuantities(UnitTestCase):
 				with self.assertRaisesRegex(frappe.ValidationError, message):
 					pwo.create_process_work_order("LOT-1", "Stitching", "A", "B", rate, date, "[]")
 
+	def test_location_available_pieces_uses_minimum_complete_sets_at_location(self):
+		lot = frappe._dict(
+			name="LOT-1",
+			lot_order_details=[
+				frappe._dict(name="R1", item_variant="Tee-S"),
+				frappe._dict(name="R2", item_variant="Tee-M"),
+			],
+		)
+		ipd = frappe._dict(item="Tee")
+		stock = {
+			"Tee-Cut-S-Front": 10.0,
+			"Tee-Cut-S-Back": 8.0,
+			"Tee-Cut-S-Sleeve": 14.0,
+			"Tee-Cut-M-Front": 5.0,
+			"Tee-Cut-M-Back": 0.0,
+		}
+
+		def fake_deliverables(_lot, _ipd, _proc, rows):
+			if rows[0]["source_row"] == "R1":
+				return [
+					{"item_variant": "Tee-Cut-S-Front", "qty": 1},
+					{"item_variant": "Tee-Cut-S-Back", "qty": 1},
+					{"item_variant": "Tee-Cut-S-Sleeve", "qty": 2},
+					{"item_variant": "Elastic-S", "qty": 1},
+				]
+			return [
+				{"item_variant": "Tee-Cut-M-Front", "qty": 1},
+				{"item_variant": "Tee-Cut-M-Back", "qty": 1},
+			]
+
+		with (
+			patch.object(pwo, "get_location_stock", return_value=stock),
+			patch.object(pwo, "get_process_deliverables", side_effect=fake_deliverables),
+			patch.object(pwo, "is_panel", side_effect=lambda row, _ipd: row["item_variant"].startswith("Tee-")),
+		):
+			rows = pwo.get_location_available_pieces(lot, ipd, "Stitching", FROM_SUPPLIER)
+		# R1 limited by 14 sleeves / 2 = 7 complete pieces; R2 has 0 Back panels.
+		self.assertEqual(rows, [{"source_row": "R1", "qty": 7.0}])
+
+	def test_create_process_work_order_uses_full_location_qty_and_omits_zero_rows(self):
+		available = [
+			{"source_row": "R1", "qty": 10.0},
+			{"source_row": "R2", "qty": 8.0},
+			{"source_row": "R3", "qty": 6.0},
+		]
+		entered_payload = [
+			{"source_row": "R1", "qty": 3.0},
+			{"source_row": "R2", "qty": 0.0},
+			{"source_row": "R3", "qty": 2.0},
+		]
+		fake_wo = frappe._dict(name="WO-1", process_cost="PC-1", deliverables=[])
+		with (
+			patch.object(pwo, "check_simple_user"),
+			patch.object(pwo, "get_valid_process", return_value="Stitching"),
+			patch.object(pwo.frappe.db, "exists", return_value=True),
+			patch.object(pwo.frappe.db, "get_value", return_value="LOT-1"),
+			patch.object(pwo, "get_lot_and_ipd", return_value=(frappe._dict(name="LOT-1"), frappe._dict(item="Tee"))),
+			patch.object(pwo, "get_location_available_pieces", return_value=available),
+			patch.object(pwo, "make_process_work_order", return_value=fake_wo) as make_wo,
+			patch.object(pwo, "get_dc_quantities", return_value={("Tee-Cut-S-Front", "{}"): 3.0}) as dc_qty,
+			patch.object(pwo, "make_delivery_challan", return_value="DC-1") as make_dc,
+		):
+			result = pwo.create_process_work_order(
+				"LOT-1", "Stitching", FROM_SUPPLIER, TO_SUPPLIER, 8, add_days(nowdate(), 2), json.dumps(entered_payload), make_dc=1
+			)
+		# Work Order gets full location qty for non-zero rows only (R2 with qty 0 is omitted); DC gets entered qty.
+		self.assertEqual(make_wo.call_args.args[6], [{"source_row": "R1", "qty": 10.0}, {"source_row": "R3", "qty": 6.0}])
+		self.assertEqual(dc_qty.call_args.args[4], [{"source_row": "R1", "qty": 3.0}, {"source_row": "R3", "qty": 2.0}])
+		make_dc.assert_called_once()
+		self.assertEqual(result["work_order"], "WO-1")
+		self.assertEqual(result["delivery_challan"], "DC-1")
+
 
 class TestCreateProcessWorkOrder(IntegrationTestCase):
 	def setUp(self):
 		if not frappe.db.exists("SD YRP Lot", LOT):
 			self.skipTest(f"Seed lot {LOT} is not on this site")
 		try:
-			self.preview = pwo.get_process_preview(LOT)
+			self.preview = pwo.get_process_preview(LOT, from_location=FROM_SUPPLIER)
 		except frappe.ValidationError:
-			self.skipTest(f"Lot {LOT} has no cut pieces left")
+			self.skipTest(f"Lot {LOT} has no available stock at {FROM_SUPPLIER}")
 
 	def create(self, pieces, make_dc=0, accessories=None):
 		return pwo.create_process_work_order(
@@ -62,16 +134,14 @@ class TestCreateProcessWorkOrder(IntegrationTestCase):
 			json.dumps(accessories or []),
 		)
 
-	def test_work_order_is_made_for_the_typed_pieces_only(self):
+	def test_work_order_is_made_for_full_location_available_qty_omitting_zero_rows(self):
 		first = self.preview["pieces"][0]
-		result = self.create([{"source_row": first["source_row"], "qty": 5}])
+		result = self.create([{"source_row": first["source_row"], "qty": min(5, first["balance"])}])
 		self.assertIsNone(result["delivery_challan"])
 		work_order = frappe.get_doc("YRP Work Order", result["work_order"])
 		self.assertEqual((work_order.docstatus, work_order.process_name), (1, self.preview["process"]))
-		self.assertEqual(sum(row.quantity for row in work_order.work_order_calculated_items), 5)
+		self.assertEqual(sum(row.quantity for row in work_order.work_order_calculated_items), first["balance"])
 		self.assertEqual({row.process_cost for row in work_order.receivables}, {result["process_cost"]})
-		balance = {row["source_row"]: row["balance"] for row in pwo.get_process_preview(LOT)["pieces"]}
-		self.assertEqual(balance[first["source_row"]], first["balance"] - 5)
 
 	def test_pieces_above_their_balance_are_blocked(self):
 		first = self.preview["pieces"][0]
@@ -85,7 +155,7 @@ class TestCreateProcessWorkOrder(IntegrationTestCase):
 		challan = frappe.get_doc("YRP Delivery Challan", result["delivery_challan"])
 		self.assertEqual(challan.docstatus, 1)
 		if challan.is_internal_unit:
-			self.assertEqual(challan.transfer_complete, 1)
+			self.assertEqual(challan.transfer_complete, 0)
 		work_order = frappe.get_doc("YRP Work Order", result["work_order"])
 		ipd = frappe.get_cached_doc("YRP Item Production Detail", work_order.production_detail)
 		panels = sum(row.qty for row in work_order.deliverables if pwo.is_panel(row, ipd))
@@ -115,3 +185,91 @@ class TestLotStatus(UnitTestCase):
 		self.assertEqual(self.status(None, ["Open"], 0), "Not Started")
 		self.assertEqual(self.status(None, ["Open"], 2), "Cutting")
 		self.assertEqual(self.status(None, ["Close"], 2), "Closed")
+
+
+class TestRecentProcessRate(UnitTestCase):
+	def test_get_recent_process_rate_matches_exact_process_item_supplier(self):
+		from essdee_yrp.cutting.simple import add_lot
+
+		rows = [
+			frappe._dict(name="PC-NON-FLAT", lot="LOT-OLD", from_date="2026-12-20"),
+			frappe._dict(name="PC-LATEST", lot="LOT-PREV", from_date="2026-12-21"),
+		]
+		with (
+			patch.object(add_lot, "check_simple_user"),
+			patch.object(frappe.db, "exists", return_value="LOT-NEW"),
+			patch.object(
+				frappe.db,
+				"get_value",
+				return_value=frappe._dict(item="Seed Round Neck Tee", production_detail="IPD-1"),
+			),
+			patch.object(add_lot, "get_cutting_process", return_value="Cutting"),
+			patch.object(frappe, "get_all", return_value=rows) as get_all,
+			patch.object(add_lot, "get_flat_rate", side_effect=[None, 18.5]),
+		):
+			result = add_lot.get_recent_process_rate("LOT-NEW", "Unit A")
+
+		self.assertEqual(result["rate"], 18.5)
+		self.assertEqual(result["process_cost"], "PC-LATEST")
+		self.assertEqual(result["lot"], "LOT-PREV")
+		self.assertEqual(result["process_name"], "Cutting")
+		filters = get_all.call_args.kwargs["filters"]
+		self.assertIn(["process_name", "=", "Cutting"], filters)
+		self.assertIn(["item", "=", "Seed Round Neck Tee"], filters)
+		self.assertIn(["supplier", "=", "Unit A"], filters)
+
+	def test_ensure_process_cost_creates_new_lot_cost_when_current_is_other_or_lotless(self):
+		from contextlib import nullcontext
+		from essdee_yrp.cutting.simple import add_lot
+
+		work_order = frappe._dict(
+			lot="LOT-NEW",
+			item="Seed Round Neck Tee",
+			process_name="Stitching",
+			supplier="Unit B",
+			wo_date="2026-12-22",
+			get_receivable_process_cost=lambda: "PC-LOTLESS",
+		)
+		with (
+			patch.object(frappe.db, "get_value", return_value=None),
+			patch.object(add_lot, "get_flat_rate", return_value=20.0),
+			patch.object(add_lot, "as_system_user", return_value=nullcontext("cuttuser@gmail.com")),
+			patch.object(add_lot, "expire_process_cost") as expire,
+			patch.object(add_lot, "create_lot_process_cost", return_value="PC-NEW-LOT") as create_cost,
+			patch.object(frappe, "get_doc", return_value=frappe._dict(name="PC-NEW-LOT")),
+			patch.object(add_lot, "apply_workflow") as apply_wf,
+			patch.object(frappe.db, "set_value"),
+		):
+			result = add_lot.ensure_process_cost(work_order, 20.0)
+
+		self.assertEqual(result, {"process_cost": "PC-NEW-LOT", "expired_process_cost": None})
+		expire.assert_not_called()
+		create_cost.assert_called_once_with(work_order, 20.0, "PC-LOTLESS")
+		self.assertEqual(apply_wf.call_count, 2)
+
+
+class TestSimpleEntryProcessedDate(UnitTestCase):
+	def test_post_entry_passes_processed_date_as_grn_actual_date(self):
+		from essdee_yrp.cutting.simple import entry
+
+		laysheet_mod = frappe._dict(
+			post_laysheet_outputs=lambda cls_doc, wo_name, actual_date=None: ("GRN-1", actual_date),
+			mark_labels_printed=lambda name, grn: None,
+		)
+		called = {}
+
+		def fake_post(cls_doc, wo_name, actual_date=None):
+			called["actual_date"] = actual_date
+			return "GRN-1"
+
+		laysheet_mod.post_laysheet_outputs = fake_post
+		cls_doc = frappe._dict(name="LS-1", lot="LOT-1", cutting_marker="M-1")
+		wo = frappe._dict(name="WO-1")
+		with (
+			patch.object(frappe, "get_module", return_value=laysheet_mod),
+			patch.object(entry, "assert_cut_bundle_cancelled_lot"),
+			patch.object(entry, "stamp_user"),
+		):
+			entry.post_entry(cls_doc, wo, "cuttuser@gmail.com", processed_date="2026-12-15")
+
+		self.assertEqual(called["actual_date"], "2026-12-15")

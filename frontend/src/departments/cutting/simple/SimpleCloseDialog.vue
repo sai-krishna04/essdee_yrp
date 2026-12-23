@@ -5,14 +5,15 @@
 			<div v-if="!rows.length" class="erp-empty-state"><i class="pi pi-inbox" aria-hidden="true" /><strong>No fabric deliverables</strong><span>This Work Order has no fabric to account for.</span></div>
 			<div v-else class="erp-table-wrap">
 				<table class="erp-data-table simple-table">
-					<thead><tr><th>Fabric</th><th class="erp-number">Delivered</th><th class="erp-number">Used in entries</th><th class="erp-number">Balance at unit</th><th class="erp-number">Fabric used</th><th class="erp-number">Written off now</th><th class="erp-number">Back to pending</th></tr></thead>
+					<thead><tr><th>Fabric</th><th class="erp-number">Delivered</th><th class="erp-number">Used in entries</th><th class="erp-number">Balance at unit</th><th class="erp-number">Remaining stock</th><th class="erp-number">Fabric used</th><th class="erp-number">Written off now</th><th class="erp-number">Back to pending</th></tr></thead>
 					<tbody>
 						<tr v-for="row in rows" :key="row.deliverable_row">
 							<td>{{ row.item_variant }}</td>
 							<td class="erp-number">{{ formatNumber(row.delivered, 2) }}</td>
 							<td class="erp-number">{{ formatNumber(row.used_in_entries, 2) }}</td>
 							<td class="erp-number">{{ formatNumber(row.balance_at_unit, 2) }}</td>
-							<td class="erp-number"><InputNumber v-model="row.used" :min="0" :max-fraction-digits="3" :invalid="closeRowResult(row).invalid" input-class="simple-number-input" :aria-label="`${row.item_variant} fabric used`" /></td>
+							<td class="erp-number"><InputNumber v-model="row.remaining" :min="0" :max-fraction-digits="3" :invalid="closeRowResult(row).invalid" input-class="simple-number-input" :aria-label="`${row.item_variant} remaining stock`" /></td>
+							<td class="erp-number">{{ formatNumber(closeRowResult(row).used, 2) }}</td>
 							<td class="erp-number">{{ formatNumber(closeRowResult(row).writtenOff, 2) }}</td>
 							<td class="erp-number">{{ formatNumber(closeRowResult(row).backToPending, 2) }}</td>
 						</tr>
@@ -37,7 +38,7 @@ import { useToast } from "primevue/usetoast"
 import { ref, watch } from "vue"
 
 import { closeSimpleCutting } from "../../../api/simpleCutting.js"
-import { closeRowResult, closeRows, formatNumber } from "./simpleCutting.js"
+import { closePayload, closeRowResult, closeRows, formatNumber } from "./simpleCutting.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -60,11 +61,15 @@ watch(() => props.visible, (visible) => {
 
 async function close() {
 	const invalid = rows.value.find((row) => closeRowResult(row).invalid)
-	error.value = invalid ? `Fabric used for ${invalid.item_variant} cannot be below Used in entries.` : ""
+	error.value = invalid
+		? Number(invalid.remaining || 0) < 0
+			? `Remaining stock for ${invalid.item_variant} cannot be negative.`
+			: `Remaining stock for ${invalid.item_variant} cannot exceed Balance at unit.`
+		: ""
 	if (error.value || saving.value) return
 	saving.value = true
 	try {
-		const result = await closeSimpleCutting(props.workOrder, rows.value.map((row) => ({ deliverable_row: row.deliverable_row, used: Number(row.used || 0) })))
+		const result = await closeSimpleCutting(props.workOrder, closePayload(rows.value))
 		const summary = `${props.workOrder} closed`
 		toast.add({ severity: "success", summary, life: 5000 })
 		emit("saved", result?.lot)

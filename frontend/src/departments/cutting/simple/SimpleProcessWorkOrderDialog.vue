@@ -9,6 +9,7 @@
 				<label class="simple-field">
 					<span class="required">Rate</span>
 					<InputNumber v-model="values.rate" :min="0" :max-fraction-digits="3" :use-grouping="false" placeholder="Rate per pcs" input-class="simple-number-input simple-rate-input" aria-label="Rate per pcs" />
+					<small v-if="rateHint" class="erp-help-text">{{ rateHint }}</small>
 				</label>
 				<div class="simple-field">
 					<span class="required">From Supplier</span>
@@ -25,7 +26,7 @@
 			<template v-else-if="pieceSections.length">
 				<h3 class="simple-process-heading">Pieces for this Work Order</h3>
 				<SimpleDeliverablesGrid :sections="pieceSections" />
-				<p class="erp-help-text">The Work Order is made for these pieces.<span v-if="values.makeDc"> The DC sends all their panels.</span></p>
+				<p class="erp-help-text">The Work Order is created for the full available quantity in {{ values.fromLocation || "the selected location" }} for each size with quantity above 0 (rows with 0 are omitted).<span v-if="values.makeDc"> The DC sends panels for the quantities entered above.</span></p>
 				<details v-if="values.makeDc && accessorySections.length" class="simple-accessories">
 					<summary><strong>Accessories</strong><span>{{ accessoriesLoading ? "Updating…" : `${accessorySections.length} items · fill what goes in this DC` }}</span><i class="pi pi-chevron-down" aria-hidden="true" /></summary>
 					<SimpleDeliverablesGrid :sections="accessorySections" />
@@ -50,14 +51,19 @@ import ToggleSwitch from "primevue/toggleswitch"
 import { useToast } from "primevue/usetoast"
 import { reactive, ref, watch } from "vue"
 
-import { createProcessWorkOrder, getProcessPreview } from "../../../api/simpleCutting.js"
+import { createProcessWorkOrder, getProcessPreview, getRecentProcessRate } from "../../../api/simpleCutting.js"
 import DateField from "../../../components/common/DateField.vue"
 import LinkField from "../../../components/common/LinkField.vue"
+import { getDefaultFromSupplier } from "../../../utils/supplierPreference.js"
 import SimpleDeliverablesGrid from "./SimpleDeliverablesGrid.vue"
 import { accessoryGrid, accessoryPayload, canSaveProcessWorkOrder, pieceGrid, piecePayload } from "./simpleCutting.js"
 import "./simple.css"
 
-const props = defineProps({ visible: { type: Boolean, default: false }, lot: { type: String, required: true } })
+const props = defineProps({
+	visible: { type: Boolean, default: false },
+	lot: { type: String, required: true },
+	defaultFromLocation: { type: String, default: "" },
+})
 const emit = defineEmits(["update:visible", "created"])
 
 const toast = useToast()
@@ -68,15 +74,43 @@ const loading = ref(false)
 const accessoriesLoading = ref(false)
 const saving = ref(false)
 const error = ref("")
+const rateHint = ref("")
 let primaryAttribute = ""
 let colourAttribute = ""
 let previewRequest = 0
 let accessoryRequest = 0
+let rateRequest = 0
 let accessoryTimer = null
+let resetting = false
 
 async function reset() {
-	Object.assign(values, { process: "", fromLocation: "", supplier: "", rate: null, expectedDeliveryDate: "", makeDc: true })
+	resetting = true
+	rateRequest += 1
+	rateHint.value = ""
+	Object.assign(values, { process: "", fromLocation: getDefaultFromSupplier() || props.defaultFromLocation || "", supplier: "", rate: null, expectedDeliveryDate: "", makeDc: true })
+	await Promise.resolve()
+	resetting = false
 	await loadPreview("")
+}
+
+async function loadRecentRate() {
+	const request = ++rateRequest
+	rateHint.value = ""
+	if (!props.visible || !props.lot || !values.process || !values.supplier) return
+	try {
+		const recent = await getRecentProcessRate(props.lot, values.supplier, values.process)
+		if (request !== rateRequest) return
+		if (recent?.rate !== null && recent?.rate !== undefined && Number(recent.rate) > 0) {
+			values.rate = Number(recent.rate)
+			rateHint.value = recent.lot
+				? `Prefilled from ${recent.process_cost} (${recent.lot})`
+				: `Prefilled from ${recent.process_cost}`
+		} else {
+			values.rate = null
+		}
+	} catch {
+		if (request === rateRequest) rateHint.value = ""
+	}
 }
 
 async function loadPreview(process) {
@@ -86,7 +120,7 @@ async function loadPreview(process) {
 	error.value = ""
 	loading.value = true
 	try {
-		const preview = await getProcessPreview(props.lot, process || undefined)
+		const preview = await getProcessPreview(props.lot, process || undefined, undefined, values.fromLocation || undefined)
 		if (request !== previewRequest) return
 		if (!values.process) values.process = preview.process
 		primaryAttribute = preview.primary_attribute
@@ -126,7 +160,7 @@ function refreshAccessories() {
 	accessoryTimer = setTimeout(async () => {
 		const request = ++accessoryRequest
 		try {
-			const preview = await getProcessPreview(props.lot, values.process, pieces)
+			const preview = await getProcessPreview(props.lot, values.process, pieces, values.fromLocation || undefined)
 			if (request === accessoryRequest) accessorySections.value = accessoryGrid(preview.accessories || [], primaryAttribute, accessorySections.value, colourAttribute)
 		} catch (reason) {
 			if (request === accessoryRequest) error.value = reason?.message || "Unable to work out the accessories."
@@ -142,6 +176,21 @@ watch(() => piecePayload(pieceSections.value).map((row) => row.qty).join(), (now
 
 watch(() => values.process, (process, previous) => {
 	if (props.visible && previous && process && process !== previous) loadPreview(process)
+})
+
+watch(() => values.fromLocation, (location, previous) => {
+	if (props.visible && !resetting && location !== previous) loadPreview(values.process)
+})
+
+watch([() => values.process, () => values.supplier], ([process, supplier]) => {
+	if (!props.visible || resetting) return
+	if (!process || !supplier) {
+		rateRequest += 1
+		values.rate = null
+		rateHint.value = ""
+		return
+	}
+	loadRecentRate()
 })
 </script>
 

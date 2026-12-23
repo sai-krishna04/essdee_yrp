@@ -15,6 +15,7 @@
 			<label class="simple-field">
 				<span class="required">Rate</span>
 				<InputNumber v-model="rate" :min="0" :max-fraction-digits="3" :use-grouping="false" placeholder="Rate per piece" input-class="simple-number-input" aria-label="Rate" />
+				<small v-if="rateHint" class="erp-help-text">{{ rateHint }}</small>
 			</label>
 			<Message v-if="warning" severity="warn" :closable="false">{{ warning }}</Message>
 			<Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
@@ -34,8 +35,9 @@ import Message from "primevue/message"
 import { useToast } from "primevue/usetoast"
 import { computed, ref, watch } from "vue"
 
-import { createLotWorkOrder, searchAddableLots } from "../../../api/simpleCutting.js"
+import { createLotWorkOrder, getRecentProcessRate, searchAddableLots } from "../../../api/simpleCutting.js"
 import LinkField from "../../../components/common/LinkField.vue"
+import { getDefaultFromSupplier } from "../../../utils/supplierPreference.js"
 import { addableLotOptions, canCreateLotWorkOrder, createdLotDetail, ipdWarning, newWorkOrderDefaults } from "./simpleCutting.js"
 
 const props = defineProps({
@@ -50,8 +52,30 @@ const supplier = ref("")
 const error = ref("")
 const saving = ref(false)
 const rate = ref(null)
+const rateHint = ref("")
 const options = ref([])
 const warning = computed(() => ipdWarning(options.value.find((row) => row.name === lot.value)))
+let rateRequest = 0
+
+async function loadRecentRate() {
+	const request = ++rateRequest
+	rateHint.value = ""
+	if (!props.visible || !lot.value || !supplier.value) return
+	try {
+		const recent = await getRecentProcessRate(lot.value, supplier.value)
+		if (request !== rateRequest) return
+		if (recent?.rate !== null && recent?.rate !== undefined && Number(recent.rate) > 0) {
+			rate.value = Number(recent.rate)
+			rateHint.value = recent.lot
+				? `Prefilled from ${recent.process_cost} (${recent.lot})`
+				: `Prefilled from ${recent.process_cost}`
+		} else {
+			rate.value = null
+		}
+	} catch {
+		if (request === rateRequest) rateHint.value = ""
+	}
+}
 
 async function searchLots(search) {
 	options.value = addableLotOptions(await searchAddableLots(search))
@@ -77,10 +101,25 @@ watch(
 	() => props.visible,
 	(visible) => {
 		if (!visible) return
+		rateRequest += 1
 		lot.value = ""
 		rate.value = null
-		supplier.value = newWorkOrderDefaults(props.units).supplier || ""
+		rateHint.value = ""
+		const mapped = getDefaultFromSupplier()
+		const mappedUnit = mapped && (props.units || []).some((unit) => unit.name === mapped) ? mapped : ""
+		supplier.value = mappedUnit || newWorkOrderDefaults(props.units).supplier || ""
 		error.value = ""
 	},
 )
+
+watch([lot, supplier], ([nextLot, nextSupplier]) => {
+	if (!props.visible) return
+	if (!nextLot || !nextSupplier) {
+		rateRequest += 1
+		rate.value = null
+		rateHint.value = ""
+		return
+	}
+	loadRecentRate()
+})
 </script>

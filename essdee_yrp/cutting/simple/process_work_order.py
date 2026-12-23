@@ -1,7 +1,11 @@
+from math import floor
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
+from yrp.stock.dimensions import get_dimension_fieldnames
 from yrp.utils import get_variant_attr_details
+from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
 
 from essdee_yrp.bulk_work_order import new_work_order
 from essdee_yrp.cutting.compacting.add_lot import get_popup_rows, make_delivery_challan
@@ -17,14 +21,25 @@ from essdee_yrp.item_matrix import _canonical_json
 
 
 @frappe.whitelist()
-def get_process_preview(lot, process=None, pieces=None):
-	"""The cut pieces not yet given to `process` (Stitching by default) and the accessories `pieces` (all of them by default) need."""
+def get_process_preview(lot, process=None, pieces=None, from_location=None):
+	"""Available pieces at `from_location` (or uncommitted cut pieces when no location is picked yet) and the accessories `pieces` need."""
 	check_simple_user()
 	lot_doc, ipd = get_lot_and_ipd(lot)
 	process = get_valid_process(process or ipd.stiching_process)
-	balance = get_uncommitted_cut_quantities(lot_doc, process)
-	if not balance:
-		frappe.throw(_("Lot {0} has no cut pieces left for a {1} Work Order.").format(lot, process))
+	if from_location:
+		if not frappe.db.exists("Supplier", from_location):
+			frappe.throw(_("Select a valid supplier."))
+		balance = get_location_available_pieces(lot_doc, ipd, process, from_location)
+		if not balance:
+			frappe.throw(
+				_("Lot {0} has no available stock at {1} for a {2} Work Order.").format(
+					lot, from_location, process
+				)
+			)
+	else:
+		balance = get_uncommitted_cut_quantities(lot_doc, process)
+		if not balance:
+			frappe.throw(_("Lot {0} has no cut pieces left for a {1} Work Order.").format(lot, process))
 	rows = get_entered_pieces(pieces, balance) if pieces else balance
 	return {
 		"process": process,
@@ -41,7 +56,7 @@ def get_process_preview(lot, process=None, pieces=None):
 def create_process_work_order(
 	lot, process, from_location, supplier, rate, expected_delivery_date, pieces, make_dc=0, accessories=None
 ):
-	"""Submit a Work Order of `process` for the entered `pieces` with its Process Cost at `rate`; with `make_dc`, also a DC of their panels and the entered `accessories`."""
+	"""Submit a Work Order of `process` for the full available qty at `from_location` with its Process Cost at `rate`; with `make_dc`, submit a DC for the entered `pieces`' panels and `accessories`."""
 	check_simple_user()
 	process = get_valid_process(process)
 	if flt(rate) <= 0:
@@ -53,13 +68,22 @@ def create_process_work_order(
 			frappe.throw(_("Select a valid supplier."))
 	lot_doc, ipd = get_lot_and_ipd(lot)
 	frappe.db.get_value("SD YRP Lot", lot, "name", for_update=True)
-	rows = get_entered_pieces(pieces, get_uncommitted_cut_quantities(lot_doc, process))
+	available = get_location_available_pieces(lot_doc, ipd, process, from_location)
+	if not available:
+		frappe.throw(
+			_("Lot {0} has no available stock at {1} for a {2} Work Order.").format(
+				lot, from_location, process
+			)
+		)
+	entered_rows = get_entered_pieces(pieces, available)
+	selected_sources = {row["source_row"] for row in entered_rows}
+	work_order_rows = [row for row in available if row["source_row"] in selected_sources]
 	work_order = make_process_work_order(
-		lot_doc, process, from_location, supplier, expected_delivery_date, rate, rows
+		lot_doc, process, from_location, supplier, expected_delivery_date, rate, work_order_rows
 	)
 	delivery_challan = None
 	if cint(make_dc):
-		quantities = get_dc_quantities(work_order, ipd, accessories)
+		quantities = get_dc_quantities(work_order, lot_doc, ipd, process, entered_rows, accessories)
 		delivery_challan = make_delivery_challan(work_order, from_location, quantities)
 	return {
 		"lot": lot,
@@ -120,9 +144,61 @@ def is_panel(row, ipd):
 	return (frappe.get_cached_value("Item", variant, "variant_of") or variant) == ipd.item
 
 
-def get_dc_quantities(work_order, ipd, accessories):
-	"""DC quantities: every panel the Work Order delivers in full, accessories as entered."""
-	entered = {
+def get_location_stock(lot, from_location):
+	"""Positive stock per item variant of `lot` at `from_location`'s active warehouse (default received type when set)."""
+	warehouse = _get_warehouse_for_supplier(from_location)
+	if not warehouse:
+		frappe.throw(_("No active Warehouse found for supplier {0}.").format(from_location))
+	conditions = ["lot = %(lot)s", "warehouse = %(warehouse)s", "is_cancelled = 0"]
+	params = {"lot": lot, "warehouse": warehouse}
+	if "received_type" in get_dimension_fieldnames():
+		default_rt = frappe.db.get_single_value("YRP Stock Settings", "default_received_type")
+		if default_rt:
+			conditions.append("received_type = %(received_type)s")
+			params["received_type"] = default_rt
+	rows = frappe.db.sql(
+		f"""
+		SELECT item, SUM(qty) AS qty
+		FROM `tabYRP Stock Ledger Entry`
+		WHERE {' AND '.join(conditions)}
+		GROUP BY item
+		HAVING ROUND(SUM(qty), 6) > 0
+		""",
+		params,
+		as_dict=True,
+	)
+	return {row.item: flt(row.qty) for row in rows}
+
+
+def get_location_available_pieces(lot_doc, ipd, process, from_location):
+	"""Complete piece quantities available in `from_location` for `process`, as calculate rows."""
+	stock = get_location_stock(lot_doc.name, from_location)
+	if not stock:
+		return []
+	rows = []
+	for detail in lot_doc.lot_order_details:
+		deliverables = get_process_deliverables(lot_doc, ipd, process, [{"source_row": detail.name, "qty": 1}])
+		garment_inputs = [row for row in deliverables if is_panel(row, ipd) and flt(row.get("qty")) > 0]
+		if not garment_inputs:
+			continue
+		available_qty = min(
+			floor((flt(stock.get(row["item_variant"], 0)) + 1e-6) / flt(row["qty"]))
+			for row in garment_inputs
+		)
+		if available_qty > 0:
+			rows.append({"source_row": detail.name, "qty": flt(available_qty)})
+	return rows
+
+
+def get_dc_quantities(work_order, lot_doc, ipd, process, entered_rows, accessories):
+	"""DC quantities: panels for `entered_rows` (within the Work Order's deliverables), accessories as entered."""
+	entered_panels = {}
+	for row in get_process_deliverables(lot_doc, ipd, process, entered_rows):
+		if not is_panel(row, ipd):
+			continue
+		key = (row["item_variant"], _canonical_json(row.get("set_combination")))
+		entered_panels[key] = entered_panels.get(key, 0) + flt(row["qty"])
+	entered_accessories = {
 		(row.get("item_variant"), _canonical_json(row.get("set_combination"))): flt(row.get("qty"))
 		for row in frappe.parse_json(accessories) or []
 	}
@@ -130,9 +206,9 @@ def get_dc_quantities(work_order, ipd, accessories):
 	for row in work_order.deliverables:
 		key = (row.item_variant, _canonical_json(row.get("set_combination")))
 		if is_panel(row, ipd):
-			quantities[key] = quantities.get(key, 0) + flt(row.qty)
-		elif key in entered:
-			qty = entered.pop(key)
+			quantities[key] = min(flt(row.qty), entered_panels.get(key, 0))
+		elif key in entered_accessories:
+			qty = entered_accessories.pop(key)
 			if qty < 0:
 				frappe.throw(_("Quantity cannot be negative."))
 			quantities[key] = qty
@@ -201,7 +277,9 @@ def make_process_work_order(lot_doc, process, from_location, supplier, expected_
 
 def get_lot_simple_work_orders(lot):
 	"""Every draft and submitted Work Order of the lot, newest first."""
-	return frappe.get_all(
+	from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
+
+	rows = frappe.get_all(
 		"YRP Work Order",
 		filters={"lot": lot, "docstatus": ["<", 2]},
 		fields=[
@@ -213,6 +291,22 @@ def get_lot_simple_work_orders(lot):
 			"planned_quantity",
 			"open_status",
 			"docstatus",
+			"is_rework",
+			PROCESS_COST_PENDING_FIELD,
 		],
-		order_by="creation desc",
+		order_by="creation desc, name desc",
 	)
+	if not rows:
+		return []
+	dcs_by_wo = {}
+	for dc in frappe.get_all(
+		"YRP Delivery Challan",
+		filters={"work_order": ["in", [row.name for row in rows]], "docstatus": 1},
+		fields=["name", "work_order"],
+		order_by="creation desc, name desc",
+	):
+		dcs_by_wo.setdefault(dc.work_order, []).append(dc.name)
+	for row in rows:
+		row["is_process_cost_pending"] = cint(row.get(PROCESS_COST_PENDING_FIELD))
+		row["submitted_dcs"] = dcs_by_wo.get(row.name, [])
+	return rows

@@ -149,19 +149,96 @@ def set_pending_process_cost(work_order, rate):
 	return cost
 
 
+def find_recent_process_cost(process_name, item, supplier):
+	"""Return the most recent flat YRP Process Cost matching exact (process_name, item, supplier)."""
+	if not (process_name and item and supplier):
+		return None
+	base_filters = [
+		["process_name", "=", process_name],
+		["item", "=", item],
+		["supplier", "=", supplier],
+		["docstatus", "=", 1],
+		["is_rework", "=", 0],
+	]
+	has_workflow = bool(
+		frappe.get_meta(PROCESS_COST).get_field("workflow_state")
+		and frappe.db.exists("Workflow", {"document_type": PROCESS_COST, "is_active": 1})
+	)
+	active_filters = [*base_filters, ["is_expired", "=", 0]]
+	if has_workflow:
+		active_filters.append(["workflow_state", "=", "Approved"])
+
+	for filters in (active_filters, base_filters):
+		rows = frappe.get_all(
+			PROCESS_COST,
+			filters=filters,
+			fields=["name", "lot", "from_date"],
+			order_by="creation desc, from_date desc, name desc",
+			limit=20,
+		)
+		for row in rows:
+			rate = get_flat_rate(item, row.name)
+			if rate is not None and flt(rate) > 0:
+				return {
+					"process_cost": row.name,
+					"rate": flt(rate, 3),
+					"lot": row.lot or "",
+					"from_date": str(row.from_date) if row.from_date else "",
+				}
+	return None
+
+
+@frappe.whitelist()
+def get_recent_process_rate(lot, supplier, process=None):
+	"""Fetch the most recent Process Cost rate matching the same (process, item, supplier)."""
+	check_simple_user()
+	if not lot or not supplier or not frappe.db.exists("SD YRP Lot", lot):
+		return {"rate": None, "process_cost": None, "lot": ""}
+	lot_values = frappe.db.get_value("SD YRP Lot", lot, ["item", "production_detail"], as_dict=True)
+	if not lot_values or not lot_values.item:
+		return {"rate": None, "process_cost": None, "lot": ""}
+	process_name = (process or "").strip()
+	if not process_name and lot_values.production_detail:
+		process_name = get_cutting_process(lot_values.production_detail) or ""
+	if not process_name:
+		return {"rate": None, "process_cost": None, "lot": ""}
+	recent = find_recent_process_cost(process_name, lot_values.item, supplier)
+	if not recent:
+		return {
+			"rate": None,
+			"process_cost": None,
+			"lot": "",
+			"process_name": process_name,
+			"item": lot_values.item,
+		}
+	return {**recent, "process_name": process_name, "item": lot_values.item}
+
+
 def ensure_process_cost(work_order, rate):
-	"""The approved cost the Work Order fetches at `rate`; another rate expires it and adds a Lot cost."""
+	"""Create and approve a Lot Process Cost at `rate` for `work_order.lot`.
+
+	Reuses an existing active cost only when it already belongs to `work_order.lot` at the exact same rate;
+	otherwise creates and approves a new Lot Process Cost (expiring any conflicting active cost).
+	"""
 	current = work_order.get_receivable_process_cost()
-	if current and get_flat_rate(work_order.item, current) == flt(rate, 3):
+	current_lot = frappe.db.get_value(PROCESS_COST, current, "lot") if current else None
+	same_rate = bool(current and get_flat_rate(work_order.item, current) == flt(rate, 3))
+	if current and current_lot == work_order.lot and same_rate:
 		return {"process_cost": current, "expired_process_cost": None}
+	source = current
+	if not source:
+		recent = find_recent_process_cost(work_order.process_name, work_order.item, work_order.supplier)
+		source = recent["process_cost"] if recent else None
+	expired = None
 	with as_system_user() as user:
-		if current:
+		if current and (current_lot == work_order.lot or not same_rate):
 			expire_process_cost(current, work_order.wo_date)
-		name = create_lot_process_cost(work_order, rate, current)
+			expired = current
+		name = create_lot_process_cost(work_order, rate, source)
 		for action in ("Submit", "Approve"):
 			apply_workflow(frappe.get_doc(PROCESS_COST, name), action)
 	frappe.db.set_value(PROCESS_COST, name, "owner", user, update_modified=False)
-	return {"process_cost": name, "expired_process_cost": current}
+	return {"process_cost": name, "expired_process_cost": expired}
 
 
 def get_flat_rate(item, process_cost_name):
