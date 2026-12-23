@@ -10,20 +10,38 @@
 				</div>
 				<Button label="Add Lot" icon="pi pi-plus" size="small" @click="addLotVisible = true" />
 			</header>
-			<label class="simple-search">
-				<i class="pi pi-search" aria-hidden="true" />
-				<InputText v-model="search" placeholder="Search lot or item" aria-label="Search lot or item" />
-			</label>
+			<div class="simple-filters" role="search" aria-label="Filter lots">
+				<label class="simple-search">
+					<i class="pi pi-search" aria-hidden="true" />
+					<InputText v-model="filters.search" placeholder="Search lot, item or WO" aria-label="Search lot, item or WO" />
+				</label>
+				<Select v-model="filters.status" :options="statusOptions" placeholder="All statuses" show-clear class="simple-filter-control" aria-label="Filter by status" />
+				<Select v-if="unitOptions.length" v-model="filters.unit" :options="unitOptions" option-label="label" option-value="value" placeholder="All units" show-clear class="simple-filter-control" aria-label="Filter by cutting unit" />
+				<Select v-if="itemOptions.length" v-model="filters.item" :options="itemOptions" placeholder="All items" filter show-clear class="simple-filter-control" aria-label="Filter by item" />
+				<label class="simple-filter-date">
+					<span>From date</span>
+					<input v-model="filters.fromDate" type="date" class="p-inputtext" aria-label="Last entry from date" />
+				</label>
+				<label class="simple-filter-date">
+					<span>To date</span>
+					<input v-model="filters.toDate" type="date" class="p-inputtext" aria-label="Last entry to date" />
+				</label>
+				<div class="simple-filter-meta">
+					<span v-if="!loading">{{ filteredLots.length }} of {{ lots.length }} lots</span>
+					<Button v-if="hasActiveFilters" label="Clear" icon="pi pi-filter-slash" severity="secondary" text size="small" @click="clearFilters" />
+				</div>
+			</div>
 			<ListPageSkeleton v-if="loading && !lots.length" />
 			<WorkspaceLoadError v-else-if="error" :message="error" :loading="loading" @retry="load" />
 			<div v-else-if="!lots.length" class="erp-empty-state"><i class="pi pi-box" aria-hidden="true" /><strong>No lots</strong><span>No lot has a cutting Work Order at a Simple Cutting unit.</span></div>
+			<div v-else-if="!filteredLots.length" class="erp-empty-state"><i class="pi pi-filter-slash" aria-hidden="true" /><strong>No matching lots</strong><span>Adjust or clear the filters to see available lots.</span></div>
 			<div v-else class="erp-table-wrap">
 				<table class="erp-data-table simple-table">
 					<thead>
 						<tr><th>Lot</th><th>Item</th><th>Cutting WO</th><th class="erp-number">Ordered pcs</th><th class="erp-number">Cut pcs</th><th>Last entry</th><th>Status</th></tr>
 					</thead>
 					<tbody>
-						<tr v-for="row in lots" :key="row.lot" class="simple-row--link" @click="open(row.lot)">
+						<tr v-for="row in filteredLots" :key="row.lot" class="simple-row--link" @click="open(row.lot)">
 							<td><RouterLink :to="lotRoute(row.lot)" @click.stop.prevent="open(row.lot)">{{ row.lot }}</RouterLink></td>
 							<td>{{ row.item }}</td>
 							<td>{{ (row.work_orders || []).join(", ") || "—" }}</td>
@@ -43,7 +61,8 @@
 <script setup>
 import Button from "primevue/button"
 import InputText from "primevue/inputtext"
-import { onMounted, ref, watch } from "vue"
+import Select from "primevue/select"
+import { computed, onMounted, reactive, ref } from "vue"
 import { useRoute, useRouter } from "vue-router"
 
 import { getSimpleLots } from "../../../api/simpleCutting.js"
@@ -54,7 +73,7 @@ import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vu
 import DocumentStatusBadge from "../../../components/documents/DocumentStatusBadge.vue"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import SimpleAddLotDialog from "./SimpleAddLotDialog.vue"
-import { formatNumber, lotStatusTone, openFromList } from "./simpleCutting.js"
+import { filterSimpleLots, formatNumber, lotStatusTone, openFromList } from "./simpleCutting.js"
 import "./simple.css"
 
 const router = useRouter()
@@ -62,27 +81,39 @@ const route = useRoute()
 const lots = ref([])
 const units = ref([])
 const addLotVisible = ref(false)
-const search = ref("")
+const filters = reactive({ search: "", status: "", unit: "", item: "", fromDate: "", toDate: "" })
 const loading = ref(true)
 const error = ref("")
-let searchTimer = null
+
+const statusOptions = computed(() => [...new Set(lots.value.map((row) => row.status).filter(Boolean))].sort())
+const itemOptions = computed(() => [...new Set(lots.value.map((row) => row.item).filter(Boolean))].sort())
+const unitOptions = computed(() => units.value.map((unit) => ({ label: unit.supplier_name || unit.name, value: unit.name })))
+const filteredLots = computed(() => filterSimpleLots(lots.value, filters))
+const hasActiveFilters = computed(() => Object.values(filters).some(Boolean))
+
+function clearFilters() {
+	Object.assign(filters, { search: "", status: "", unit: "", item: "", fromDate: "", toDate: "" })
+}
 
 const lotRoute = (lot) => ({ name: "cutting-simple-lot", params: { lot } })
-const open = (lot) => openFromList(router, route, {
-	doctype: "SD YRP Lot",
-	filters: [["name", "in", lots.value.map((row) => row.lot)]],
-	orderBy: "creation desc, name desc",
-	names: lots.value.map((row) => row.lot),
-	name: lot,
-	routeName: "cutting-simple-lot",
-	paramName: "lot",
-})
+const open = (lot) => {
+	const names = filteredLots.value.map((row) => row.lot)
+	return openFromList(router, route, {
+		doctype: "SD YRP Lot",
+		filters: [["name", "in", names.length ? names : [lot]]],
+		orderBy: "creation desc, name desc",
+		names: names.includes(lot) ? names : [lot, ...names],
+		name: lot,
+		routeName: "cutting-simple-lot",
+		paramName: "lot",
+	})
+}
 
 async function load() {
 	loading.value = true
 	error.value = ""
 	try {
-		const result = await getSimpleLots(search.value.trim())
+		const result = await getSimpleLots()
 		lots.value = result?.lots || []
 		units.value = result?.suppliers || []
 	} catch (reason) {
@@ -92,9 +123,5 @@ async function load() {
 	}
 }
 
-watch(search, () => {
-	clearTimeout(searchTimer)
-	searchTimer = setTimeout(load, 250)
-})
 onMounted(load)
 </script>

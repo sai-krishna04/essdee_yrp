@@ -63,7 +63,21 @@ const MERCH_RECORD_ROUTES = {
 
 const lotRoute = (basePath) => (name) => `/web${basePath}/lots/${encodeURIComponent(name)}`
 
+const SIMPLE_CUTTING_RECORD_ROUTES = {
+	"YRP Work Order": (name) => `/web/cutting/work-orders/${encodeURIComponent(name)}`,
+	...documentRoutes("/cutting"),
+}
+
 export const DEPARTMENT_RECORD_ROUTES = {
+	"/cutting/simple-lots": SIMPLE_CUTTING_RECORD_ROUTES,
+	"/cutting/work-orders": SIMPLE_CUTTING_RECORD_ROUTES,
+	"/cutting/delivery-challans": SIMPLE_CUTTING_RECORD_ROUTES,
+	"/cutting/goods-received-notes": SIMPLE_CUTTING_RECORD_ROUTES,
+	"/cutting/simple-reports": SIMPLE_CUTTING_RECORD_ROUTES,
+	"/cutting/compacting-dcs": {
+		"YRP Work Order": (name) => `/web/cutting/compacting-dcs/${encodeURIComponent(name)}`,
+		"YRP Delivery Challan": (name) => `/web/cutting/compacting-dcs/delivery-challans/${encodeURIComponent(name)}`,
+	},
 	"/merch-pd/lots": { ...MERCH_RECORD_ROUTES, "SD YRP Lot": lotRoute("/merch-pd"), "SD YRP PO Material Request": (name) => `/web/merch-pd/po-material-requests/${encodeURIComponent(name)}` },
 	"/merch-purchase/lots": { ...MERCH_RECORD_ROUTES, "SD YRP Lot": lotRoute("/merch-purchase"), "SD YRP PO Material Request": (name) => `/web/merch-purchase/po-material-requests/${encodeURIComponent(name)}` },
 	"/merch-purchase": { "SD YRP PO Material Request": (name) => `/web/merch-purchase/po-material-requests/${encodeURIComponent(name)}` },

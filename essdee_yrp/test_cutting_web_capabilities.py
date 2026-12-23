@@ -35,6 +35,9 @@ class TestCuttingWebCapabilities(TestCase):
 				"reports": {"can_read": True, "can_create": False},
 				"simple-lots": {"can_read": False, "can_create": False},
 				"work-orders": {"can_read": False, "can_create": False},
+				"simple-delivery-challans": {"can_read": False, "can_create": False},
+				"simple-goods-received-notes": {"can_read": False, "can_create": False},
+				"simple-reports": {"can_read": False, "can_create": False},
 				"compacting-dcs": {"can_read": False, "can_create": False},
 			},
 		)

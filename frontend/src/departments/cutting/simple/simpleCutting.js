@@ -82,19 +82,27 @@ export function fabricChoices(options, row = {}) {
 	}
 }
 
-/** Close Cutting rows with Fabric used prefilled as Used in entries + Balance at unit. */
+/** Close Cutting rows with Remaining stock starting at 0 (all balance at unit written off). */
 export function closeRows(rows) {
-	return (rows || []).map((row) => ({ ...row, used: round(Number(row.used_in_entries || 0) + Number(row.balance_at_unit || 0)) }))
+	return (rows || []).map((row) => ({ ...row, remaining: 0 }))
 }
 
-/** Written off now, back to pending and validity of one Close Cutting row. */
+/** Fabric used, written off now, back to pending and validity of one Close Cutting row from Remaining stock. */
 export function closeRowResult(row) {
-	const used = Number(row.used || 0)
+	const balance = round(row.balance_at_unit)
+	const remaining = round(row.remaining)
+	const writtenOff = round(balance - remaining)
+	const used = round(Number(row.used_in_entries || 0) + writtenOff)
 	return {
-		writtenOff: round(used - Number(row.used_in_entries || 0)),
+		used,
+		writtenOff,
 		backToPending: round(Number(row.delivered || 0) - used),
-		invalid: used < Number(row.used_in_entries || 0),
+		invalid: remaining < 0 || remaining > balance,
 	}
+}
+
+export function closePayload(rows) {
+	return (rows || []).map((row) => ({ deliverable_row: row.deliverable_row, remaining: Number(row.remaining || 0) }))
 }
 
 const LOT_STATUS_TONES = { Cutting: "warning", Closed: "success", "Not Started": "neutral" }
@@ -149,6 +157,58 @@ export function openFromList(router, route, { doctype, filters, orderBy, names, 
 	const index = names.indexOf(name)
 	const snapshot = index < 0 ? null : { sourceRouteName: String(route.name), sourceFullPath: backPath || route.fullPath, doctype, filters, sortField: "creation", sortOrder: "desc", orderBy, pageSize: names.length || 1, globalIndex: index, total: names.length }
 	return openListDocument(router, { name }, snapshot, { routeName, paramName })
+}
+
+export function workOrderDisplayStatus(row) {
+	return Number(row?.docstatus) === 0 ? "Draft" : row?.open_status || "Open"
+}
+
+function isoDatePart(value) {
+	const text = String(value || "").trim()
+	return text ? text.slice(0, 10) : ""
+}
+
+function matchesDateRange(value, fromDate, toDate) {
+	if (!fromDate && !toDate) return true
+	const day = isoDatePart(value)
+	if (!day) return false
+	if (fromDate && day < isoDatePart(fromDate)) return false
+	if (toDate && day > isoDatePart(toDate)) return false
+	return true
+}
+
+/** Client-side filtration for Simple Lot list rows. */
+export function filterSimpleLots(lots, { search = "", status = "", unit = "", item = "", fromDate = "", toDate = "" } = {}) {
+	const needle = String(search || "").trim().toLowerCase()
+	return (lots || []).filter((row) => {
+		if (status && row.status !== status) return false
+		if (unit && !(row.suppliers || []).includes(unit)) return false
+		if (item && row.item !== item) return false
+		if (!matchesDateRange(row.last_entry_date, fromDate, toDate)) return false
+		if (!needle) return true
+		const haystack = [row.lot, row.item, ...(row.work_orders || []), ...(row.suppliers || [])]
+			.filter(Boolean)
+			.join(" ")
+			.toLowerCase()
+		return haystack.includes(needle)
+	})
+}
+
+/** Client-side filtration for Simple Work Order rows (list and lot Work Orders tab). */
+export function filterSimpleWorkOrders(workOrders, { search = "", process = "", supplier = "", status = "", fromDate = "", toDate = "" } = {}) {
+	const needle = String(search || "").trim().toLowerCase()
+	return (workOrders || []).filter((row) => {
+		if (process && row.process_name !== process) return false
+		if (supplier && row.supplier !== supplier) return false
+		if (status && workOrderDisplayStatus(row) !== status) return false
+		if (!matchesDateRange(row.posting_date || row.wo_date, fromDate, toDate)) return false
+		if (!needle) return true
+		const haystack = [row.name, row.lot, row.item, row.process_name, row.supplier, row.supplier_name]
+			.filter(Boolean)
+			.join(" ")
+			.toLowerCase()
+		return haystack.includes(needle)
+	})
 }
 
 /** Create Work Order needs a process, both suppliers, a rate above 0, a delivery date and pieces: one above 0, none negative or above its balance; accessories none negative. */
@@ -216,4 +276,59 @@ export function deliverableGrid(rows, primary, keep = []) {
 		}
 		return { item: section.item, uom: section.uom, attributes, columns, lines: [...lines.values()] }
 	})
+}
+
+/** Unique non-empty lots from Stock Balance data rows (excluding total rows), sorted alphabetically. */
+export function extractReportLots(rows) {
+	return unique((rows || []).filter((row) => !row?.is_total_row).map((row) => row?.lot)).sort()
+}
+
+/** Warehouse for Reduce Stock: explicit warehouse filter, else the single warehouse shared by all data rows. */
+export function resolveReportWarehouse(filterWarehouse, rows) {
+	if (filterWarehouse) return filterWarehouse
+	const warehouses = unique((rows || []).filter((row) => !row?.is_total_row).map((row) => row?.warehouse))
+	return warehouses.length === 1 ? warehouses[0] : ""
+}
+
+/** Toggle a lot inside a selected lots list while keeping unique order. */
+export function toggleLotSelection(selectedLots, lot) {
+	if (!lot) return [...(selectedLots || [])]
+	const list = unique(selectedLots || [])
+	return list.includes(lot) ? list.filter((entry) => entry !== lot) : [...list, lot]
+}
+
+/** Rows, affected lots, uom and total quantity to reduce for one item across selected lots. */
+export function reduceStockPreview(rows, item) {
+	const matching = (rows || []).filter((row) => row?.item === item && Number(row?.qty || 0) > 0)
+	const totalQty = round(matching.reduce((sum, row) => sum + Number(row.qty || 0), 0))
+	return {
+		rows: matching,
+		lots: unique(matching.map((row) => row.lot)).sort(),
+		uom: matching[0]?.uom || "",
+		totalQty,
+	}
+}
+
+/** Whether a Simple Lot Work Order row can create a DC or GRN directly from the Work Orders tab. */
+export function workOrderRowActions(row) {
+	const isOpenSubmitted = Boolean(row && Number(row.docstatus) === 1 && (row.open_status || "Open") === "Open")
+	return {
+		canCreateDc: isOpenSubmitted,
+		canCreateGrn: isOpenSubmitted && !Number(row.is_process_cost_pending || 0),
+	}
+}
+
+/** Create DC popup needs From Supplier and at least one positive qty (with none negative). */
+export function canSaveSimpleDc(fromLocation, mode, pieceSections, accessorySections = [], itemSections = []) {
+	if (!fromLocation) return false
+	const cells = mode === "pieces" ? [...gridCells(pieceSections), ...gridCells(accessorySections)] : gridCells(itemSections)
+	return cells.some((cell) => Number(cell.qty) > 0) && cells.every((cell) => !(Number(cell.qty) < 0))
+}
+
+/** Create GRN popup needs Delivery Location (plus DC for rework) and at least one positive receivable qty (none negative). */
+export function canSaveSimpleGrn(deliveryLocation, receivableSections, { requiresDeliveryChallan = false, deliveryChallan = "" } = {}) {
+	if (!deliveryLocation) return false
+	if (requiresDeliveryChallan && !deliveryChallan) return false
+	const cells = gridCells(receivableSections)
+	return cells.some((cell) => Number(cell.qty) > 0) && cells.every((cell) => !(Number(cell.qty) < 0))
 }

@@ -84,11 +84,13 @@ MRP_ROLE_GRANTS = {
 	# Fabric Bill pickers in /partner.
 	**{doctype: {"Fabric User": READ} for doctype in ("SD YRP Lot", "YRP Process", "Supplier")},
 }
-# Simple Cutting units and the compacting unit create cutting Work Orders and record DCs and GRNs on them.
+# Simple Cutting units and the compacting unit create cutting Work Orders and record DCs, GRNs and transfer completions on them.
 SIMPLE_CUTTING_GRANTS = {
 	"YRP Work Order": STORE_ENTRY,
 	"YRP Delivery Challan": STORE_ENTRY,
 	"YRP Goods Received Note": STORE_ENTRY,
+	"YRP Stock Entry": STORE_ENTRY,
+	"YRP Stock Update": STORE_ENTRY,
 	"YRP Stock Ledger Entry": ("read", "report"),
 	**{
 		doctype: READ
@@ -130,7 +132,7 @@ PROCESS_COST_WORKFLOW = "Process Cost Workflow"
 WORKFLOW_ROLE_MAP = {"Purchase User": "Merch User", "Purchase Manager": "Merch Manager"}
 # Report -> roles production allowed to run it.
 MRP_REPORT_ROLES = {
-	"YRP Stock Balance": ("Merch User", "Merch Manager"),
+	"YRP Stock Balance": ("Merch User", "Merch Manager", "Simple Cutting User", "Compacting User"),
 	# Accounts Reports lists it; the GRN Report already allows Accounts roles.
 	"SD YRP DC Report": ("Accounts User", "Accounts Manager"),
 }

@@ -44,9 +44,22 @@ def get_capabilities() -> dict[str, dict]:
 		"can_read": _can_read_reports(),
 		"can_create": False,
 	}
-	simple = {"can_read": bool(get_user_simple_suppliers()), "can_create": False}
+	simple_suppliers = bool(get_user_simple_suppliers())
+	simple = {"can_read": simple_suppliers, "can_create": False}
 	capabilities["simple-lots"] = simple
 	capabilities["work-orders"] = dict(simple)
+	capabilities["simple-delivery-challans"] = {
+		"can_read": bool(simple_suppliers and frappe.has_permission("YRP Delivery Challan", ptype="read")),
+		"can_create": bool(simple_suppliers and frappe.has_permission("YRP Delivery Challan", ptype="create")),
+	}
+	capabilities["simple-goods-received-notes"] = {
+		"can_read": bool(simple_suppliers and frappe.has_permission("YRP Goods Received Note", ptype="read")),
+		"can_create": bool(simple_suppliers and frappe.has_permission("YRP Goods Received Note", ptype="create")),
+	}
+	capabilities["simple-reports"] = {
+		"can_read": bool(simple_suppliers and _can_read_reports()),
+		"can_create": False,
+	}
 	roles = set(frappe.get_roles())
 	capabilities["compacting-dcs"] = {
 		"can_read": bool(roles & {COMPACTING_ROLE, "System Manager"}),

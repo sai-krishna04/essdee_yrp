@@ -1,10 +1,10 @@
 <template>
 	<DepartmentPage title="Lot" back-to="/cutting/simple-lots" back-label="Lots" :show-title="false" flat full-width inline-navigation>
 		<section class="simple-page erp-workspace" aria-label="Simple cutting lot">
+			<InlinePageNavigation show-document-navigation doctype="SD YRP Lot" navigation-scope="simple_lots" :current-name="lot?.lot || String(route.params.lot || '')" document-label="Lot" title-target="simple-lot-title" />
 			<ListPageSkeleton v-if="loading && !lot" />
 			<WorkspaceLoadError v-else-if="error && !lot" :message="error" :loading="loading" @retry="load" />
 			<template v-else-if="lot">
-				<InlinePageNavigation show-document-navigation :current-name="lot.lot" document-label="Lot" title-target="simple-lot-title" />
 				<header class="simple-head">
 					<div>
 						<p class="simple-head__eyebrow">Simple Cutting · Lot</p>
@@ -41,12 +41,12 @@
 							<SimpleQuantityGrid :sizes="lot.sizes" :rows="balanceRows" />
 						</TabPanel>
 						<TabPanel value="entries"><SimpleEntriesTable :entries="lot.entries || []" @changed="apply" /></TabPanel>
-						<TabPanel value="work-orders"><SimpleLotWorkOrders :lot="lot.lot" :work-orders="lot.simple_work_orders || []" /></TabPanel>
+						<TabPanel value="work-orders"><SimpleLotWorkOrders :lot="lot.lot" :work-orders="lot.simple_work_orders || []" @changed="load" /></TabPanel>
 						<TabPanel value="summary"><SimpleLotSummary :lot="lot" @transfer="transferVisible = true" @close="openClose" /></TabPanel>
 					</TabPanels>
 				</Tabs>
 				<SimpleEntryDialog v-model:visible="entryVisible" :lot="lot" @saved="entrySaved" />
-				<SimpleProcessWorkOrderDialog v-model:visible="createVisible" :lot="lot.lot" @created="workOrderCreated" />
+				<SimpleProcessWorkOrderDialog v-model:visible="createVisible" :lot="lot.lot" :default-from-location="defaultFromLocation" @created="workOrderCreated" />
 				<SimpleLotTransferDialog v-model:visible="transferVisible" :lot="lot" @saved="apply" />
 				<SimpleCloseDialog v-model:visible="closeVisible" :work-order="closeWorkOrder" :deliverables="lot.close?.[closeWorkOrder] || []" @saved="apply" />
 			</template>
@@ -96,6 +96,7 @@ const closeVisible = ref(false)
 const closeWorkOrder = ref("")
 
 const permissions = computed(() => lot.value?.permissions || {})
+const defaultFromLocation = computed(() => (lot.value?.work_orders || []).find((row) => row.supplier)?.supplier || "")
 const activeEntries = computed(() => (lot.value?.entries || []).filter((entry) => entry.status !== "Cancelled").length)
 const hasOpenWorkOrder = computed(() => (lot.value?.work_orders || []).some((row) => (row.open_status || "Open") === "Open"))
 const balanceRows = computed(() => balanceToCut(lot.value?.order))
