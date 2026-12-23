@@ -25,7 +25,7 @@
 			<template v-else-if="receivableSections.length">
 				<h3 class="simple-process-heading">Receivables for this GRN</h3>
 				<SimpleDeliverablesGrid :sections="receivableSections" />
-				<p class="erp-help-text">Enter the quantities received for each size above.</p>
+				<p class="erp-help-text">A draft GRN is created with the quantities received for each size above.</p>
 			</template>
 			<Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
 		</div>
@@ -100,7 +100,7 @@ async function save() {
 	error.value = ""
 	try {
 		const result = await createWorkOrderGrn(props.workOrder, values.deliveryLocation, accessoryPayload(receivableSections.value), values.deliveryChallan)
-		toast.add({ severity: "success", summary: "GRN created", detail: `${result.goods_received_note} · ${props.workOrder}`, life: 6000 })
+		toast.add({ severity: "success", summary: "Draft GRN created", detail: `${result.goods_received_note} · ${props.workOrder}`, life: 6000 })
 		emit("update:visible", false)
 		emit("created", result)
 	} catch (reason) {

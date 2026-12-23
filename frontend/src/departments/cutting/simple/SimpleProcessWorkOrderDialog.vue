@@ -26,7 +26,7 @@
 			<template v-else-if="pieceSections.length">
 				<h3 class="simple-process-heading">Pieces for this Work Order</h3>
 				<SimpleDeliverablesGrid :sections="pieceSections" />
-				<p class="erp-help-text">The Work Order is created for the full available quantity in {{ values.fromLocation || "the selected location" }} for each size with quantity above 0 (rows with 0 are omitted).<span v-if="values.makeDc"> The DC sends panels for the quantities entered above.</span></p>
+				<p class="erp-help-text">The Work Order is created for the full available quantity in {{ values.fromLocation || "the selected location" }} for each size with quantity above 0 (rows with 0 are omitted).<span v-if="values.makeDc"> A draft DC is created for the quantities entered above.</span></p>
 				<details v-if="values.makeDc && accessorySections.length" class="simple-accessories">
 					<summary><strong>Accessories</strong><span>{{ accessoriesLoading ? "Updating…" : `${accessorySections.length} items · fill what goes in this DC` }}</span><i class="pi pi-chevron-down" aria-hidden="true" /></summary>
 					<SimpleDeliverablesGrid :sections="accessorySections" />
@@ -140,7 +140,7 @@ async function save() {
 	try {
 		const accessories = values.makeDc ? accessoryPayload(accessorySections.value) : []
 		const result = await createProcessWorkOrder(props.lot, values, piecePayload(pieceSections.value), accessories)
-		const dc = result.delivery_challan ? ` · DC ${result.delivery_challan}` : ""
+		const dc = result.delivery_challan ? ` · Draft DC ${result.delivery_challan}` : ""
 		toast.add({ severity: "success", summary: "Work Order created", detail: `${result.work_order}${dc} · Process Cost ${result.process_cost}`, life: 6000 })
 		emit("update:visible", false)
 		emit("created", result)

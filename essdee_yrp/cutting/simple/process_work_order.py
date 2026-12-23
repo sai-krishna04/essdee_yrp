@@ -56,7 +56,7 @@ def get_process_preview(lot, process=None, pieces=None, from_location=None):
 def create_process_work_order(
 	lot, process, from_location, supplier, rate, expected_delivery_date, pieces, make_dc=0, accessories=None
 ):
-	"""Submit a Work Order of `process` for the full available qty at `from_location` with its Process Cost at `rate`; with `make_dc`, submit a DC for the entered `pieces`' panels and `accessories`."""
+	"""Submit a Work Order of `process` for the full available qty at `from_location` with its Process Cost at `rate`; with `make_dc`, create a draft DC for the entered `pieces`' panels and `accessories`."""
 	check_simple_user()
 	process = get_valid_process(process)
 	if flt(rate) <= 0:

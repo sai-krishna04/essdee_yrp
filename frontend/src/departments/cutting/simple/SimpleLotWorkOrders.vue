@@ -50,8 +50,8 @@
 		</div>
 
 		<Menu ref="actionMenu" :model="actionMenuItems" popup />
-		<SimpleWorkOrderDcDialog v-model:visible="dcVisible" :work-order="selectedWorkOrder" @created="emit('changed')" />
-		<SimpleWorkOrderGrnDialog v-model:visible="grnVisible" :work-order="selectedWorkOrder" @created="emit('changed')" />
+		<SimpleWorkOrderDcDialog v-model:visible="dcVisible" :work-order="selectedWorkOrder" @created="dcCreated" />
+		<SimpleWorkOrderGrnDialog v-model:visible="grnVisible" :work-order="selectedWorkOrder" @created="grnCreated" />
 	</section>
 </template>
 
@@ -129,6 +129,26 @@ const actionMenuItems = computed(() => {
 function toggleActionMenu(event, row) {
 	activeRow.value = row
 	actionMenu.value?.toggle(event)
+}
+
+function dcCreated(result) {
+	if (result?.delivery_challan) {
+		return router.push({
+			name: "cutting-delivery-challan",
+			params: { deliveryChallanId: result.delivery_challan },
+		})
+	}
+	emit("changed")
+}
+
+function grnCreated(result) {
+	if (result?.goods_received_note) {
+		return router.push({
+			name: "cutting-goods-received-note",
+			params: { goodsReceivedNoteId: result.goods_received_note },
+		})
+	}
+	emit("changed")
 }
 </script>
 

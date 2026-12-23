@@ -200,7 +200,7 @@ def build_direct_quantities(rows):
 
 @frappe.whitelist(methods=["POST"])
 def create_work_order_dc(work_order, from_location, pieces=None, accessories=None, items=None):
-	"""Submit a DC for `work_order` from `from_location` using the popup quantities."""
+	"""Create a draft DC for `work_order` from `from_location` using the popup quantities."""
 	check_simple_user()
 	frappe.has_permission("YRP Delivery Challan", "create", throw=True)
 	if not from_location or not frappe.db.exists("Supplier", from_location):
@@ -286,12 +286,11 @@ def get_work_order_grn_preview(work_order, delivery_challan=None):
 
 @frappe.whitelist(methods=["POST"])
 def create_work_order_grn(work_order, delivery_location, receivables, delivery_challan=None):
-	"""Submit a GRN for `work_order` receiving the entered receivable quantities at `delivery_location`."""
+	"""Create a draft GRN for `work_order` receiving the entered receivable quantities at `delivery_location`."""
 	from essdee_yrp.fabric_store.documents.goods_received_note import save_goods_received_note
 
 	check_simple_user()
 	frappe.has_permission(GRN_DOCTYPE, "create", throw=True)
-	frappe.has_permission(GRN_DOCTYPE, "submit", throw=True)
 	wo = _get_open_work_order(work_order)
 	if wo.get(PROCESS_COST_PENDING_FIELD):
 		frappe.throw(_("Update the Process Cost of Work Order {0} before creating a GRN.").format(wo.name))
@@ -324,5 +323,5 @@ def create_work_order_grn(work_order, delivery_location, receivables, delivery_c
 		"delivery_date": nowdate(),
 		"item_details": group_items_for_ui(rows, GRN_DOCTYPE),
 	}
-	result = save_goods_received_note(values, submit=True)
+	result = save_goods_received_note(values, submit=False)
 	return {"goods_received_note": result["record"]["name"], "work_order": wo.name, "lot": wo.lot}

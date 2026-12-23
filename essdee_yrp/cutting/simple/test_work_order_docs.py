@@ -56,7 +56,7 @@ class TestSimpleWorkOrderDocs(UnitTestCase):
 			},
 		)
 
-	def test_create_work_order_grn_submits_entered_receivables(self):
+	def test_create_work_order_grn_creates_draft_with_entered_receivables(self):
 		wo = frappe._dict(name="WO-1", lot="LOT-1", process_name="Stitching", docstatus=1, open_status="Open", is_rework=0)
 		defaults = {
 			"to_warehouse": "Unit A",
@@ -83,5 +83,5 @@ class TestSimpleWorkOrderDocs(UnitTestCase):
 			)
 		self.assertEqual(result, {"goods_received_note": "GRN-1", "work_order": "WO-1", "lot": "LOT-1"})
 		saved_values = save_grn.call_args.args[0]
-		self.assertEqual(save_grn.call_args.kwargs["submit"], True)
+		self.assertEqual(save_grn.call_args.kwargs["submit"], False)
 		self.assertEqual([(r["item_variant"], r["quantity"]) for r in saved_values["item_details"]], [("Tee-Piece-S", 3.0), ("Tee-Piece-M", 0.0)])

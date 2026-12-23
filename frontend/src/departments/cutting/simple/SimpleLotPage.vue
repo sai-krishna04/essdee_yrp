@@ -63,7 +63,7 @@ import TabPanels from "primevue/tabpanels"
 import Tabs from "primevue/tabs"
 import { useToast } from "primevue/usetoast"
 import { computed, ref, watch } from "vue"
-import { useRoute } from "vue-router"
+import { useRoute, useRouter } from "vue-router"
 
 import { getSimpleLot } from "../../../api/simpleCutting.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
@@ -84,6 +84,7 @@ import { balanceToCut, lotStatusTone } from "./simpleCutting.js"
 import "./simple.css"
 
 const route = useRoute()
+const router = useRouter()
 const toast = useToast()
 const lot = ref(null)
 const loading = ref(true)
@@ -132,7 +133,13 @@ function entrySaved(payload, workOrder) {
 	activeTab.value = "entries"
 }
 
-async function workOrderCreated() {
+async function workOrderCreated(result) {
+	if (result?.delivery_challan) {
+		return router.push({
+			name: "cutting-delivery-challan",
+			params: { deliveryChallanId: result.delivery_challan },
+		})
+	}
 	await load()
 	activeTab.value = "work-orders"
 }
