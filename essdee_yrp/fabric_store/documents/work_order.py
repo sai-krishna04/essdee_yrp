@@ -811,6 +811,16 @@ def save_work_order_document(
 		if fieldname in values
 	}
 	doc.update(header)
+	if not name:
+		from essdee_yrp.cutting.simple.config import SIMPLE_CUTTING_WO_FIELD, is_made_by_simple_cutting
+
+		session_user = getattr(getattr(frappe_api, "session", None), "user", None)
+		if (
+			(cint(values.get(SIMPLE_CUTTING_WO_FIELD)) or is_made_by_simple_cutting({"owner": session_user}))
+			and getattr(doc, "meta", None)
+			and doc.meta.has_field(SIMPLE_CUTTING_WO_FIELD)
+		):
+			doc.set(SIMPLE_CUTTING_WO_FIELD, 1)
 	for payload_field in ("deliverable_details", "receivable_details"):
 		if payload_field in values:
 			groups = values.get(payload_field)

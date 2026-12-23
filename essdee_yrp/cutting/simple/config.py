@@ -3,9 +3,13 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 
+from frappe.utils import cint
+
 ROLE = "Simple Cutting User"
+COMPACTING_ROLE = "Compacting User"
 LOCATION_FIELD = "sd_yrp_cutting_location"
 SETTINGS = "SD YRP MRP Settings"
+SIMPLE_CUTTING_WO_FIELD = "sd_is_simple_cutting"
 
 
 def get_unit_location(supplier):
@@ -105,7 +109,32 @@ def closes_as_unit(work_order_doc):
 
 def is_made_by_simple_cutting(work_order_doc):
 	owner = work_order_doc.get("owner")
-	return owner != "Administrator" and ROLE in frappe.get_roles(owner)
+	return bool(owner) and owner != "Administrator" and ROLE in frappe.get_roles(owner)
+
+
+def get_simple_cutting_users() -> set[str]:
+	"""Return all non-Administrator users with the Simple Cutting User or Compacting User role."""
+	users = frappe.get_all(
+		"Has Role",
+		filters={"role": ["in", [ROLE, COMPACTING_ROLE]], "parenttype": "User"},
+		pluck="parent",
+		limit_page_length=0,
+	)
+	return {user for user in users if user and user != "Administrator"}
+
+
+def is_simple_cutting_work_order(work_order_doc, simple_users: set[str] | None = None) -> bool:
+	"""Return True iff the Work Order was created in Simple Cutting or Compacting Cutting DC."""
+	if cint(work_order_doc.get(SIMPLE_CUTTING_WO_FIELD)) or cint(
+		work_order_doc.get("sd_process_cost_pending")
+	):
+		return True
+	owner = work_order_doc.get("owner")
+	if simple_users is not None:
+		return bool(owner) and owner in simple_users
+	if not owner or owner == "Administrator":
+		return False
+	return bool({ROLE, COMPACTING_ROLE} & set(frappe.get_roles(owner)))
 
 
 def has_unit_cutting_work_order(lot, units):

@@ -138,7 +138,7 @@ import { applyPlannedEndDate } from "./workOrderDates.js"
 import { changeWorkOrderParty, prefillProcessDeliveryLocation } from "./workOrderAddresses.js"
 import { withNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
 
-const props = defineProps({ name: { type: String, default: "" }, source: { type: Object, default: () => ({}) }, newDefaults: { type: Object, default: () => ({}) } })
+const props = defineProps({ name: { type: String, default: "" }, source: { type: Object, default: () => ({}) }, newDefaults: { type: Object, default: () => ({}) }, isSimpleCutting: { type: Boolean, default: false } })
 const emit = defineEmits(["saved", "cancel"])
 const toast = useToast()
 const loading = ref(true)
@@ -390,7 +390,7 @@ async function calculationChanged() { await load() }
 async function save(submit) {
 	saving.value = submit ? "submit" : "draft"; error.value = ""; saveGeneration += 1
 	try {
-		const payload = await saveWorkOrder({ ...form, deliverable_details: clone(deliverableDetails.value), receivable_details: clone(receivableDetails.value) }, { name: props.name, submit, expectedModified: editor.value.modified })
+		const payload = await saveWorkOrder({ ...form, ...(props.isSimpleCutting && !props.name ? { sd_is_simple_cutting: 1 } : {}), deliverable_details: clone(deliverableDetails.value), receivable_details: clone(receivableDetails.value) }, { name: props.name, submit, expectedModified: editor.value.modified })
 		const record = payload?.record || {}
 		dirty.value = false; allowNavigation = true
 		toast.add({ severity: "success", summary: submit ? "Work Order submitted" : "Work Order saved", detail: record.name || "Your changes are saved.", life: 3500 })

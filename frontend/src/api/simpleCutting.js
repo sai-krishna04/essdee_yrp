@@ -86,8 +86,27 @@ export function createWorkOrderGrn(workOrder, deliveryLocation, receivables, del
 	return callMethod(`${SIMPLE}.work_order_docs.create_work_order_grn`, { work_order: workOrder, delivery_location: deliveryLocation, receivables, delivery_challan: deliveryChallan })
 }
 
-export function getLotProcessPendingReport(lot) {
-	return callRead(`${SIMPLE}.process_pending.get_lot_process_pending_report`, { lot })
+export function getLotProcessPendingReport(lotsOrOptions, extra = {}) {
+	const options = lotsOrOptions && typeof lotsOrOptions === "object" && !Array.isArray(lotsOrOptions)
+		? lotsOrOptions
+		: { lots: lotsOrOptions, ...extra }
+	const lotList = Array.isArray(options.lots) ? options.lots.filter(Boolean) : options.lots ? [options.lots] : []
+	const supplierList = Array.isArray(options.suppliers)
+		? options.suppliers.filter(Boolean)
+		: options.suppliers
+			? [options.suppliers]
+			: []
+	const params = {}
+	if (lotList.length) {
+		params.lots = JSON.stringify(lotList)
+		if (lotList.length === 1) params.lot = lotList[0]
+	}
+	if (supplierList.length) {
+		params.suppliers = JSON.stringify(supplierList)
+		if (supplierList.length === 1) params.supplier = supplierList[0]
+	}
+	if (options.process) params.process = options.process
+	return callRead(`${SIMPLE}.process_pending.get_lot_process_pending_report`, params)
 }
 
 export function getCutterSalaryFilterOptions() {

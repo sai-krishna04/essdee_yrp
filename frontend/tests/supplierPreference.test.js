@@ -111,6 +111,8 @@ test("LinkField and LinkMultiSelectField wire supplier preference helpers into l
 
 	const multiSource = readFileSync(new URL("../src/components/common/LinkMultiSelectField.vue", import.meta.url), "utf8")
 	assert.match(multiSource, /applySupplierPreferenceFilters/)
+	assert.match(multiSource, /filterSupplierPreferenceRows/)
+	assert.match(multiSource, /applySupplierPreference:\s*\{\s*type:\s*Boolean/)
 
 	for (const rel of [
 		"../src/departments/fabric-store/WorkOrderEditor.vue",

@@ -1,7 +1,7 @@
 <template>
 	<DepartmentPage title="Work Order" :back-to="backTo" :back-label="backLabel" :show-title="false" flat full-width>
 		<div class="fabric-work-order-editor-page erp-workspace">
-			<WorkOrderEditor :key="`${workOrderId || 'new'}-${duplicateFrom}`" :name="workOrderId" :source="duplicateSource" :new-defaults="newDefaults" @saved="saved" @cancel="cancel" />
+			<WorkOrderEditor :key="`${workOrderId || 'new'}-${duplicateFrom}`" :name="workOrderId" :source="duplicateSource" :new-defaults="newDefaults" :is-simple-cutting="isSimpleCutting" @saved="saved" @cancel="cancel" />
 		</div>
 	</DepartmentPage>
 </template>
@@ -22,6 +22,7 @@ const props = defineProps({
 	backLabel: { type: String, default: "Work Orders" },
 	listRouteName: { type: String, default: "fabric-work-orders" },
 	viewRouteName: { type: String, default: "fabric-work-order" },
+	isSimpleCutting: { type: Boolean, default: false },
 })
 
 const route = useRoute()

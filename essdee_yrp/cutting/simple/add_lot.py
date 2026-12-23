@@ -10,6 +10,7 @@ from yrp.yrp.doctype.yrp_work_order.yrp_work_order import get_process_cost_rate
 
 from essdee_yrp.bulk_work_order import new_work_order
 from essdee_yrp.cutting.simple.config import (
+	SIMPLE_CUTTING_WO_FIELD,
 	as_system_user,
 	check_simple_user,
 	get_cutting_process,
@@ -105,6 +106,8 @@ def create_lot_work_order(lot, supplier, rate=None):
 	)
 	row = frappe._dict(lot=lot, item=lot_doc.item, production_detail=lot_doc.production_detail)
 	work_order = new_work_order(header, row)
+	if work_order.meta.has_field(SIMPLE_CUTTING_WO_FIELD):
+		work_order.set(SIMPLE_CUTTING_WO_FIELD, 1)
 	cost = ensure_process_cost(work_order, flt(rate))
 	work_order.insert()
 	quantities = [

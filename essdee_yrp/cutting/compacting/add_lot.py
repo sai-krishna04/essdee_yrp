@@ -8,7 +8,11 @@ from essdee_yrp.api.supplier_warehouse import get_single_location_options
 from essdee_yrp.bulk_work_order import new_work_order
 from essdee_yrp.cutting.compacting.process_cost import check_compacting_user
 from essdee_yrp.cutting.simple.add_lot import PAGE_LENGTH, get_lot
-from essdee_yrp.cutting.simple.config import get_cutting_process, is_cutting_work_order
+from essdee_yrp.cutting.simple.config import (
+	SIMPLE_CUTTING_WO_FIELD,
+	get_cutting_process,
+	is_cutting_work_order,
+)
 from essdee_yrp.garment_work_order import (
 	_validated_demands,
 	calculate_garment_process_rows,
@@ -143,6 +147,8 @@ def make_work_order(lot_doc, from_location, supplier):
 	row = frappe._dict(lot=lot_doc.name, item=lot_doc.item, production_detail=lot_doc.production_detail)
 	work_order = new_work_order(header, row)
 	work_order.set(PROCESS_COST_PENDING_FIELD, 1)
+	if work_order.meta.has_field(SIMPLE_CUTTING_WO_FIELD):
+		work_order.set(SIMPLE_CUTTING_WO_FIELD, 1)
 	work_order.insert()
 	calculate_garment_work_order(work_order.name, get_full_lot_quantities(lot_doc))
 	work_order = frappe.get_doc("YRP Work Order", work_order.name)

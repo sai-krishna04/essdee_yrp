@@ -5,20 +5,18 @@
 		:loading="loading"
 		:error="error"
 		:has-results="Boolean(report && (report.processes?.length || report.rows?.length))"
-		:generate-disabled="loading || !filters.lot"
-		empty-title="Select a Lot and generate to view ongoing and pending processes."
+		:generate-disabled="loading || (!filters.lot.length && !filters.supplier.length)"
+		:empty-title="generated ? 'No ongoing or pending processes found for the selected filters.' : 'Select one or more Lots or Suppliers and generate to view ongoing and pending processes.'"
 		@generate="generate"
 		@reset="reset"
 	>
 		<template #filters>
-			<LinkField
+			<LinkMultiSelectField
 				v-model="filters.lot"
 				class="process-pending-lot-filter"
 				doctype="SD YRP Lot"
-				label="Lot *"
-				placeholder="Select lot…"
-				:show-open-button="false"
-				show-clear
+				label="Lot"
+				placeholder="Select lots…"
 			/>
 			<LinkField
 				v-model="filters.process"
@@ -29,14 +27,13 @@
 				:show-open-button="false"
 				show-clear
 			/>
-			<LinkField
+			<LinkMultiSelectField
 				v-model="filters.supplier"
 				class="process-pending-link-filter"
 				doctype="Supplier"
 				label="Supplier"
 				placeholder="All suppliers…"
-				:show-open-button="false"
-				show-clear
+				apply-supplier-preference
 			/>
 			<label class="common-field">
 				<span class="erp-field-label">Stage</span>
@@ -51,7 +48,11 @@
 		<template v-if="report" #metrics>
 			<div class="report-metric">
 				<i class="pi pi-box" />
-				<div>
+				<div v-if="showLotColumn">
+					<span>{{ displaySummary.lot_count }} {{ displaySummary.lot_count === 1 ? "Lot" : "Lots" }}</span>
+					<strong>{{ formatNumber(displaySummary.total_order_qty) }} Pieces</strong>
+				</div>
+				<div v-else>
 					<span>{{ report.lot.name }} · {{ report.lot.item || "Lot" }}</span>
 					<strong>{{ formatNumber(report.lot.order_qty) }} {{ report.lot.uom }}</strong>
 				</div>
@@ -60,21 +61,21 @@
 				<i class="pi pi-spin pi-spinner" />
 				<div>
 					<span>Ongoing Processes</span>
-					<strong>{{ report.summary.ongoing_processes }} / {{ report.summary.total_processes }}</strong>
+					<strong>{{ displaySummary.ongoing_processes }} / {{ displaySummary.total_processes }}</strong>
 				</div>
 			</div>
 			<div class="report-metric">
 				<i class="pi pi-clock" />
 				<div>
 					<span>Pending Processes</span>
-					<strong>{{ report.summary.pending_processes }}</strong>
+					<strong>{{ displaySummary.pending_processes }}</strong>
 				</div>
 			</div>
 			<div class="report-metric">
 				<i class="pi pi-check-circle" />
 				<div>
-					<span>Completed · Overall Progress</span>
-					<strong>{{ report.summary.completed_processes }} ({{ report.summary.overall_progress_pct }}%)</strong>
+					<span>Completed Processes</span>
+					<strong>{{ displaySummary.completed_processes }}</strong>
 				</div>
 			</div>
 		</template>
@@ -84,7 +85,8 @@
 				<header class="process-pending-section__head">
 					<div>
 						<h3>Process Pipeline</h3>
-						<small>All processes for {{ report.lot.name }} ({{ report.lot.item }}) with supplier allocation and quantity progress.</small>
+						<small v-if="showLotColumn">Processes across {{ displaySummary.lot_count }} {{ displaySummary.lot_count === 1 ? "lot" : "lots" }} ({{ selectedLotNames.join(", ") }}) with supplier allocation and quantity progress.</small>
+						<small v-else>All processes for {{ report.lot.name }} ({{ report.lot.item }}) with supplier allocation and quantity progress.</small>
 					</div>
 					<div class="process-pending-chips">
 						<button
@@ -104,6 +106,7 @@
 					<table class="erp-data-table process-pending-table">
 						<thead>
 							<tr>
+								<th v-if="showLotColumn">Lot</th>
 								<th>#</th>
 								<th>Process</th>
 								<th>Status</th>
@@ -113,15 +116,18 @@
 								<th class="erp-number">Delivered</th>
 								<th class="erp-number">Received</th>
 								<th class="erp-number">Pending Qty</th>
-								<th style="min-width: 170px">Progress</th>
 								<th class="erp-number">WOs / DCs / GRNs</th>
 							</tr>
 						</thead>
 						<tbody>
 							<tr v-if="!filteredProcesses.length">
-								<td colspan="11" class="process-pending-empty">No processes match the current filter.</td>
+								<td :colspan="showLotColumn ? 11 : 10" class="process-pending-empty">No processes match the current filter.</td>
 							</tr>
-							<tr v-for="proc in filteredProcesses" :key="proc.process_name">
+							<tr v-for="proc in filteredProcesses" :key="`${proc.lot || ''}-${proc.process_name}-${proc.sequence}`">
+								<td v-if="showLotColumn">
+									<router-link v-if="proc.lot" :to="lotLink(proc.lot)" class="process-wo-link">{{ proc.lot }}</router-link>
+									<small v-if="proc.lot_item" class="process-muted-block">{{ proc.lot_item }}</small>
+								</td>
 								<td>{{ proc.sequence }}</td>
 								<td><strong>{{ proc.process_name }}</strong></td>
 								<td>
@@ -137,14 +143,6 @@
 								<td class="erp-number">{{ formatNumber(proc.delivered_qty) }}</td>
 								<td class="erp-number process-qty-done">{{ formatNumber(proc.received_qty) }}</td>
 								<td class="erp-number" :class="{ 'process-qty-pending': proc.pending_qty > 0 }">{{ formatNumber(proc.pending_qty) }}</td>
-								<td>
-									<div class="process-progress">
-										<div class="process-progress__bar">
-											<div class="process-progress__fill" :class="`process-progress__fill--${stageTone(proc.stage)}`" :style="{ width: `${Math.min(proc.progress_pct, 100)}%` }" />
-										</div>
-										<span>{{ proc.progress_pct }}%</span>
-									</div>
-								</td>
 								<td class="erp-number">{{ proc.work_order_count }} / {{ proc.dc_count }} / {{ proc.grn_count }}</td>
 							</tr>
 						</tbody>
@@ -156,7 +154,7 @@
 				<header class="process-pending-section__head">
 					<div>
 						<h3>Supplier &amp; Work Order Details</h3>
-						<small>Per-supplier Work Order breakdown including remaining unassigned and not-started process quantities.</small>
+						<small>Per-supplier Work Order breakdown and quantity progress.</small>
 					</div>
 				</header>
 
@@ -164,6 +162,7 @@
 					<table class="erp-data-table process-pending-table">
 						<thead>
 							<tr>
+								<th v-if="showLotColumn">Lot</th>
 								<th>Process</th>
 								<th>Stage</th>
 								<th>Supplier</th>
@@ -174,15 +173,18 @@
 								<th class="erp-number">Delivered</th>
 								<th class="erp-number">Received</th>
 								<th class="erp-number">Pending</th>
-								<th style="min-width: 150px">Progress</th>
 								<th>DCs / GRNs</th>
 							</tr>
 						</thead>
 						<tbody>
 							<tr v-if="!filteredRows.length">
-								<td colspan="12" class="process-pending-empty">No Work Order or pending rows match the current filter.</td>
+								<td :colspan="showLotColumn ? 12 : 11" class="process-pending-empty">No Work Order or pending rows match the current filter.</td>
 							</tr>
-							<tr v-for="(row, index) in filteredRows" :key="`${row.process_name}-${row.work_order || row.supplier_name}-${index}`">
+							<tr v-for="(row, index) in filteredRows" :key="`${row.lot || ''}-${row.process_name}-${row.work_order || row.supplier_name}-${index}`">
+								<td v-if="showLotColumn">
+									<router-link v-if="row.lot" :to="lotLink(row.lot)" class="process-wo-link">{{ row.lot }}</router-link>
+									<small v-if="row.lot_item" class="process-muted-block">{{ row.lot_item }}</small>
+								</td>
 								<td><strong>{{ row.process_name }}</strong></td>
 								<td>
 									<span class="process-badge" :class="`process-badge--${stageTone(row.stage)}`">{{ row.stage }}</span>
@@ -208,14 +210,6 @@
 								<td class="erp-number">{{ formatNumber(row.delivered_qty) }}</td>
 								<td class="erp-number process-qty-done">{{ formatNumber(row.received_qty) }}</td>
 								<td class="erp-number" :class="{ 'process-qty-pending': row.pending_qty > 0 }">{{ formatNumber(row.pending_qty) }}</td>
-								<td>
-									<div class="process-progress">
-										<div class="process-progress__bar">
-											<div class="process-progress__fill" :class="`process-progress__fill--${stageTone(row.stage)}`" :style="{ width: `${Math.min(row.progress_pct, 100)}%` }" />
-										</div>
-										<span>{{ row.progress_pct }}%</span>
-									</div>
-								</td>
 								<td>
 									<div v-if="row.work_order">
 										<span>{{ row.dc_count }} DC · {{ row.grn_count }} GRN</span>
@@ -244,6 +238,7 @@ import { useRoute } from "vue-router"
 
 import { getLotProcessPendingReport } from "../../../api/simpleCutting.js"
 import LinkField from "../../../components/common/LinkField.vue"
+import LinkMultiSelectField from "../../../components/common/LinkMultiSelectField.vue"
 import ReportShell from "../../../components/reports/ReportShell.vue"
 import { useReportQueryPrefill } from "../../../composables/useReportQueryPrefill.js"
 import { webDocumentRoute } from "../../../router/webDocumentRoutes.js"
@@ -257,12 +252,39 @@ const stageOptions = [
 	{ label: "Completed", value: "Completed" },
 ]
 
-const filters = reactive({ lot: "", process: "", supplier: "", stage: "All", search: "" })
+const filters = reactive({ lot: [], process: "", supplier: [], stage: "All", search: "" })
 const report = ref(null)
 const loading = ref(false)
 const error = ref("")
 const generated = ref(false)
 let requestSeq = 0
+
+const showLotColumn = computed(() => (report.value?.lots?.length || 0) > 1 || (!filters.lot.length && Boolean(filters.supplier.length)))
+const visibleProcesses = computed(() => (report.value?.processes || []).filter((row) => matchesProcessAndSupplier(row, true)))
+const selectedLotNames = computed(() => {
+	const visibleSet = new Set(visibleProcesses.value.map((row) => row.lot).filter(Boolean))
+	const lots = (report.value?.lots || []).map((entry) => entry.lot?.name).filter(Boolean)
+	if (!filters.process && !filters.supplier.length) return lots
+	return lots.filter((name) => visibleSet.has(name))
+})
+const displaySummary = computed(() => {
+	const procs = visibleProcesses.value
+	const lotSet = new Set(selectedLotNames.value)
+	const lotEntries = (report.value?.lots || []).filter((entry) => !lotSet.size || lotSet.has(entry.lot?.name))
+	const totalOrderQty = lotEntries.reduce((sum, entry) => sum + Number(entry.lot?.order_qty || 0), 0)
+	const overallProgress = procs.length
+		? Math.round((procs.reduce((sum, row) => sum + Number(row.progress_pct || 0), 0) / procs.length) * 10) / 10
+		: 0
+	return {
+		lot_count: selectedLotNames.value.length || lotEntries.length,
+		total_order_qty: totalOrderQty,
+		total_processes: procs.length,
+		ongoing_processes: procs.filter((row) => row.stage === "Ongoing").length,
+		pending_processes: procs.filter((row) => row.stage === "Pending").length,
+		completed_processes: procs.filter((row) => row.stage === "Completed").length,
+		overall_progress_pct: overallProgress,
+	}
+})
 
 function stageTone(stage) {
 	if (stage === "Completed") return "success"
@@ -273,12 +295,13 @@ function stageTone(stage) {
 
 function matchesProcessAndSupplier(row, isProcessRow = false) {
 	if (filters.process && row.process_name !== filters.process) return false
-	if (filters.supplier) {
+	if (filters.supplier?.length) {
+		const selected = new Set(filters.supplier)
 		if (isProcessRow) {
 			const ids = row.supplier_ids || []
 			const names = row.suppliers || []
-			if (!ids.includes(filters.supplier) && !names.includes(filters.supplier)) return false
-		} else if (row.supplier !== filters.supplier && row.supplier_name !== filters.supplier) {
+			if (!ids.some((id) => selected.has(id)) && !names.some((name) => selected.has(name))) return false
+		} else if (!selected.has(row.supplier) && !selected.has(row.supplier_name)) {
 			return false
 		}
 	}
@@ -298,7 +321,7 @@ const filteredProcesses = computed(() => {
 		if (!matchesProcessAndSupplier(row, true)) return false
 		if (filters.stage !== "All" && row.stage !== filters.stage) return false
 		if (!needle) return true
-		const text = [row.process_name, row.stage, row.supplier_display, ...(row.work_orders || []).map((w) => w.work_order)].join(" ").toLowerCase()
+		const text = [row.lot, row.lot_item, row.process_name, row.stage, row.supplier_display, ...(row.work_orders || []).map((w) => w.work_order)].join(" ").toLowerCase()
 		return text.includes(needle)
 	})
 })
@@ -310,25 +333,33 @@ const filteredRows = computed(() => {
 		if (!matchesProcessAndSupplier(row, false)) return false
 		if (filters.stage !== "All" && row.stage !== filters.stage && row.process_stage !== filters.stage) return false
 		if (!needle) return true
-		const text = [row.process_name, row.stage, row.supplier_name, row.work_order, row.status].join(" ").toLowerCase()
+		const text = [row.lot, row.lot_item, row.process_name, row.stage, row.supplier_name, row.work_order, row.status].join(" ").toLowerCase()
 		return text.includes(needle)
 	})
 })
+
+function lotLink(name) {
+	return webDocumentRoute("SD YRP Lot", name, `/web${route.path}`)
+}
 
 function workOrderLink(name) {
 	return webDocumentRoute("YRP Work Order", name, `/web${route.path}`)
 }
 
 async function generate() {
-	if (!filters.lot) {
-		error.value = "Select a Lot first."
+	if (!filters.lot.length && !filters.supplier.length) {
+		error.value = "Select at least one Lot or Supplier first."
 		return
 	}
 	const seq = ++requestSeq
 	loading.value = true
 	error.value = ""
 	try {
-		const data = await getLotProcessPendingReport(filters.lot)
+		const data = await getLotProcessPendingReport({
+			lots: filters.lot,
+			suppliers: filters.supplier,
+			process: filters.process,
+		})
 		if (seq !== requestSeq) return
 		report.value = data
 		generated.value = true
@@ -344,9 +375,9 @@ async function generate() {
 
 function reset() {
 	requestSeq += 1
-	filters.lot = ""
+	filters.lot = []
 	filters.process = ""
-	filters.supplier = ""
+	filters.supplier = []
 	filters.stage = "All"
 	filters.search = ""
 	report.value = null
@@ -354,14 +385,13 @@ function reset() {
 	generated.value = false
 }
 
-watch(() => filters.lot, (lot, previous) => {
-	if (lot && lot !== previous) generate()
-	if (!lot) {
+watch(() => [filters.lot, filters.supplier], ([lots, suppliers]) => {
+	if (!lots?.length && !suppliers?.length) {
 		report.value = null
 		generated.value = false
 		error.value = ""
 	}
-})
+}, { deep: true })
 
 useReportQueryPrefill(filters, ["lot", "process", "supplier"], generate)
 </script>
@@ -462,49 +492,6 @@ useReportQueryPrefill(filters, ["lot", "process", "supplier"], generate)
 .process-badge--neutral {
 	background: var(--erp-surface-muted);
 	color: var(--erp-text-muted);
-}
-
-.process-progress {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.process-progress__bar {
-	flex: 1;
-	height: 8px;
-	background: var(--erp-surface-muted);
-	border-radius: 999px;
-	overflow: hidden;
-}
-
-.process-progress__fill {
-	height: 100%;
-	border-radius: 999px;
-	transition: width 0.2s ease;
-}
-
-.process-progress__fill--info {
-	background: var(--erp-accent);
-}
-
-.process-progress__fill--warn {
-	background: var(--erp-warning, #d97706);
-}
-
-.process-progress__fill--success {
-	background: var(--erp-success, #16a34a);
-}
-
-.process-progress__fill--neutral {
-	background: var(--erp-text-muted);
-}
-
-.process-progress span {
-	min-width: 42px;
-	text-align: right;
-	font-size: var(--erp-font-size-caption);
-	font-weight: 700;
 }
 
 .process-qty-done {

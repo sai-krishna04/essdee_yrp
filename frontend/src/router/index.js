@@ -512,7 +512,7 @@ const routes = [
 	},
 	{
 		path: "/cutting/work-orders/new", name: "cutting-work-order-new", component: FabricWorkOrderEditorPage,
-		props: { backTo: "/cutting/work-orders", backLabel: "Work Orders", listRouteName: "cutting-work-orders", viewRouteName: "cutting-work-order" },
+		props: { backTo: "/cutting/work-orders", backLabel: "Work Orders", listRouteName: "cutting-work-orders", viewRouteName: "cutting-work-order", isSimpleCutting: true },
 	},
 	{
 		path: "/cutting/work-orders/:workOrderId", name: "cutting-work-order", component: SimpleWorkOrder,

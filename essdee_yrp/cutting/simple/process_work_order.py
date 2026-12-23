@@ -10,7 +10,7 @@ from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_wareh
 from essdee_yrp.bulk_work_order import new_work_order
 from essdee_yrp.cutting.compacting.add_lot import get_popup_rows, make_delivery_challan
 from essdee_yrp.cutting.simple.add_lot import ensure_process_cost
-from essdee_yrp.cutting.simple.config import check_simple_user
+from essdee_yrp.cutting.simple.config import SIMPLE_CUTTING_WO_FIELD, check_simple_user
 from essdee_yrp.garment_work_order import (
 	_stitching_cloth_accessory_deliverables,
 	_validated_demands,
@@ -267,6 +267,8 @@ def make_process_work_order(lot_doc, process, from_location, supplier, expected_
 	)
 	row = frappe._dict(lot=lot_doc.name, item=lot_doc.item, production_detail=lot_doc.production_detail)
 	work_order = new_work_order(header, row)
+	if work_order.meta.has_field(SIMPLE_CUTTING_WO_FIELD):
+		work_order.set(SIMPLE_CUTTING_WO_FIELD, 1)
 	ensure_process_cost(work_order, flt(rate))
 	work_order.insert()
 	calculate_garment_work_order(work_order.name, rows)
