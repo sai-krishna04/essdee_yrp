@@ -495,6 +495,7 @@ def get_grn_structure(doc_name):
 	"""Group GRN rows like MRP's Work Order GRN print: one row per item and received type."""
 	doc = frappe.get_doc("YRP Goods Received Note", doc_name)
 	rows = with_correction_rows(doc.get("items"), doc.get("correction_items"))
+	rows.extend(doc.get("sd_loose_piece_items") or [])
 	type_positions = {}
 	for position, row in enumerate(rows):
 		type_positions.setdefault((str(row.get("row_index") or ""), row.get("received_type") or ""), position)

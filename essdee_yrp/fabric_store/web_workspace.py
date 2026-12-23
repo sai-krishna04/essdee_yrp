@@ -24,8 +24,8 @@ from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 )
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	get_purchase_order_defaults,
-	make_grn_completion,
 )
+from essdee_yrp.loose_piece_grn import make_grn_completion
 from yrp.yrp.doctype.yrp_purchase_order.yrp_purchase_order import apply_price_details
 
 from essdee_yrp.api.work_order import fetch_summary_details

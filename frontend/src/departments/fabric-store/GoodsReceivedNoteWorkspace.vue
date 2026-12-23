@@ -34,6 +34,16 @@
 
 			<template #fields>
 				<p v-if="collapsedStockNotice" class="collapsed-stock-notice" :class="{ 'is-ticked': Number(form.allow_non_bundle || 0) }" role="status">{{ collapsedStockNotice }}</p>
+				<div v-if="fgStockPayload && canEditDraft" class="grn-fg-stock-banner" role="status">
+					<div>
+						<strong>FG Stock queued</strong>
+						<span>Warehouse {{ fgStockPayload.warehouse }} · {{ fgStockPayload.items?.length || 0 }} item(s) · SD YRP FG Stock Entry will be created on submit.</span>
+					</div>
+					<div>
+						<Button label="Edit" icon="pi pi-pencil" severity="secondary" text size="small" :disabled="Boolean(acting)" @click="fgStockOpen = true" />
+						<Button label="Remove" icon="pi pi-times" severity="danger" text size="small" :disabled="Boolean(acting)" @click="clearFgStock" />
+					</div>
+				</div>
 				<DocumentFieldGroupGrid
 					v-if="canEdit && visibleFields.length"
 					:groups="primaryFieldGroups"
@@ -66,7 +76,7 @@
 					</template>
 				</DocumentFieldGroupGrid>
 				<Tabs v-else-if="hasWorkspace" v-model:value="activeTab" class="goods-received-note-tabs erp-tabs">
-					<TabList><Tab value="overview">Overview</Tab><Tab value="receivables">Receivables <span v-if="logicalRowCount(itemGroups)">{{ logicalRowCount(itemGroups) }}</span></Tab></TabList>
+					<TabList><Tab value="overview">Overview</Tab><Tab value="receivables">Receivables <span v-if="logicalRowCount(itemGroups) + logicalRowCount(loosePieceGroups)">{{ logicalRowCount(itemGroups) + logicalRowCount(loosePieceGroups) }}</span></Tab></TabList>
 					<TabPanels>
 						<TabPanel value="overview"><DocumentOverview :fields="overviewFields" :definitions="overviewDefinitions" include-unclaimed :unclaimed-definition="overviewAdditionalDefinition" aria-label="Goods Received Note overview" id-prefix="goods-received-note-overview" /></TabPanel>
 						<TabPanel value="receivables">
@@ -75,7 +85,11 @@
 									<header><div><span>{{ block.kind === 'items' ? 'Receivables' : 'Corrections' }}</span><h2>{{ block.title }}</h2></div><strong>{{ logicalRowCount(block.groups) }} rows</strong></header>
 									<StockItemMatrix :dimensions="workspace.dimensions || []" :groups="block.groups" doctype="YRP Goods Received Note" group-by-item pinned-header show-lot-column show-availability show-pricing show-amount :currency="workspace.record?.currency || ''" />
 								</section>
-								<div v-if="!matrixBlocks.length" class="goods-received-note-matrix__empty"><i class="pi pi-inbox" /><span>No Goods Received Note item rows are available.</span></div>
+								<section v-if="loosePieceGroups.length" class="goods-received-note-tab-matrix">
+									<header><div><span>Loose piece</span><h2>Loose Piece Items</h2></div><strong>{{ logicalRowCount(loosePieceGroups) }} rows</strong></header>
+									<StockItemMatrix :dimensions="loosePieceEditor.dimensions || workspace.dimensions || []" :groups="loosePieceGroups" doctype="YRP Goods Received Note" group-by-item pinned-header show-lot-column />
+								</section>
+								<div v-if="!matrixBlocks.length && !loosePieceGroups.length" class="goods-received-note-matrix__empty"><i class="pi pi-inbox" /><span>No Goods Received Note item rows are available.</span></div>
 							</div>
 						</TabPanel>
 					</TabPanels>
@@ -202,7 +216,24 @@
 						</article>
 					</div>
 				</section>
-					<div v-if="!matrixBlocks.length" class="goods-received-note-matrix__empty"><i class="pi pi-inbox" /><span>No Goods Received Note item rows are available.</span></div>
+					<section v-if="loosePieceOpen || loosePieceGroups.length" ref="loosePieceSection" class="goods-received-note-matrix goods-received-note-matrix--loose-piece" aria-label="Loose Piece Items">
+						<header class="goods-received-note-matrix__header">
+							<div><span>Loose piece</span><h2>Loose Piece Items</h2></div>
+							<Button v-if="canEditMatrix && !loosePieceGroups.length" label="Hide" icon="pi pi-times" severity="secondary" text size="small" @click="loosePieceOpen = false" />
+						</header>
+						<StockItemComposer
+							v-model="loosePieceGroups"
+							operation="goods_received_note"
+							:editor="loosePieceEditor"
+							:schema-loader="loadLoosePieceSchema"
+							:read-only="!canEditMatrix"
+							:disabled="Boolean(acting)"
+							row-comments
+							natural-table-flow
+							@dirty="markDirty"
+						/>
+					</section>
+					<div v-if="!matrixBlocks.length && !loosePieceOpen && !loosePieceGroups.length" class="goods-received-note-matrix__empty"><i class="pi pi-inbox" /><span>No Goods Received Note item rows are available.</span></div>
 				</template>
 			</template>
 
@@ -261,6 +292,16 @@
 			<InspectionEntryPanel :context="workspace.inspection || {}" :acting="acting" :error="panelError" @save="saveInspection" @close="closeInspection" />
 		</Dialog>
 		<FabricStockOperationDialog v-model:visible="completionEntryOpen" operation="stock_entry" :name="completionEntryName" @changed="completionEntryChanged" />
+		<GrnFgStockDialog
+			v-model:visible="fgStockOpen"
+			:form="form"
+			:item-groups="itemGroups"
+			:loose-piece-groups="loosePieceGroups"
+			:saved-payload="fgStockPayload"
+			:saving="acting === 'save'"
+			@save="applyFgStock"
+			@clear="clearFgStock"
+		/>
 		<DocumentConfirmationDialog v-model:visible="lifecycleConfirmVisible" :title="lifecycleConfirmTitle" :message="lifecycleConfirmMessage" :confirm-label="lifecycleConfirmLabel" :busy="Boolean(acting)" @confirm="confirmLifecycleAction" />
 	</div>
 </template>
@@ -280,7 +321,7 @@ import TabPanel from "primevue/tabpanel"
 import TabPanels from "primevue/tabpanels"
 import Tabs from "primevue/tabs"
 import { useToast } from "primevue/usetoast"
-import { computed, onMounted, reactive, ref, watch } from "vue"
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 
 import {
@@ -290,6 +331,7 @@ import {
 	getGoodsReceivedNoteDeliveryAddress,
 	getGoodsReceivedNoteSupplierAddress,
 	getGoodsReceivedNoteWorkspace,
+	getLoosePieceItemSchema,
 	saveGoodsReceivedNote,
 	saveGoodsReceivedNoteInspection,
 } from "../../api/fabricStore.js"
@@ -300,6 +342,7 @@ import DocumentConfirmationDialog from "../../components/documents/DocumentConfi
 import DocumentFieldGroupGrid from "../../components/documents/DocumentFieldGroupGrid.vue"
 import DocumentOverview from "../../components/documents/DocumentOverview.vue"
 import DocumentStatusBadge from "../../components/documents/DocumentStatusBadge.vue"
+import StockItemComposer from "../../components/stock/StockItemComposer.vue"
 import StockItemMatrix from "../../components/stock/StockItemMatrix.vue"
 import { forgetAutofill } from "../../composables/useSingleOptionAutofill.js"
 import { formatDisplayByFieldtype } from "../../utils/dateFormat.js"
@@ -315,6 +358,7 @@ import { additionalGrnFieldState, additionalGrnSourceContext } from "./grnAdditi
 import { autofillGoodsReceivedNoteLocation, GRN_LOCATION_AUTOFILL } from "./grnLocationAutofill.js"
 import { canEditLotForEntry, itemsNeedLotEditor, lotChoicesForEntry, lotNamesInOptions, unusedLotsForEntry } from "./grnLotOptions.js"
 import GrnCalculatePanel from "./GrnCalculatePanel.vue"
+import GrnFgStockDialog from "./GrnFgStockDialog.vue"
 import InspectionEntryPanel from "./InspectionEntryPanel.vue"
 import { vEntryTable } from "../../components/common/childGrid/entryTable.js"
 import { vSyncedHorizontalScroll } from "../../components/common/childGrid/syncedHorizontalScroll.js"
@@ -346,6 +390,11 @@ const splitSource = ref(null)
 const splitDraft = reactive({ received_type: "", dia: "", sourcePrimary: "" })
 const itemGroups = ref([])
 const correctionGroups = ref([])
+const loosePieceGroups = ref([])
+const loosePieceOpen = ref(false)
+const loosePieceSection = ref(null)
+const fgStockPayload = ref(null)
+const fgStockOpen = ref(false)
 const calculationOpen = ref(false)
 const calculationContext = ref({})
 const inspectionOpen = ref(false)
@@ -391,6 +440,26 @@ const goodsReceivedNoteActions = computed(() => {
 	add("complete_transfer", "Complete Transfer", "pi pi-check-circle", completeTransfer)
 	add("calculate", "Calculate", "pi pi-calculator", openCalculation, { disabled: dirty.value, disabledReason: dirty.value ? "Save the Goods Received Note before calculating." : "", loadingKey: "load_calculation" })
 	add("create_inspection", "Create Inspection Entry", "pi pi-search", () => { inspectionOpen.value = true })
+	if (capabilities.value.create_loose_piece_grn && canEditDraft.value) {
+		actions.push({
+			key: "create_loose_piece_grn",
+			label: capabilityLabel("create_loose_piece_grn", "Create Loose Piece GRN"),
+			icon: "pi pi-box",
+			command: openLoosePieceGrn,
+			disabled: busy,
+			menuOnly: true,
+		})
+	}
+	if (capabilities.value.create_fg_stock && canEditDraft.value) {
+		actions.push({
+			key: "create_fg_stock",
+			label: capabilityLabel("create_fg_stock", "Create FG Stock"),
+			icon: "pi pi-warehouse",
+			command: () => { fgStockOpen.value = true },
+			disabled: busy,
+			menuOnly: true,
+		})
+	}
 	if (canOfferSubmittedEdit.value) actions.push({ key: "edit", label: "Edit", icon: "pi pi-pencil", command: startSubmittedEdit, disabled: busy })
 	if (!currentName.value || dirty.value) add("save", "Save", "pi pi-save", () => runWorkspaceAction("save"), { shortcut: "save" })
 	if (currentName.value && !dirty.value) add("submit", "Submit", "pi pi-check", () => runWorkspaceAction("submit"), { shortcut: "submit" })
@@ -435,6 +504,41 @@ const removableSubRows = computed(() => itemGroups.value.flatMap((group) => (gro
 const subRowSelection = useRowSelection(removableSubRows)
 const canEditLots = computed(() => canEditDraft.value && form.against === "Purchase Order" && !form.is_return && itemsNeedLotEditor(itemGroups.value, workspace.value.lot_options, lotFieldname.value))
 const canEditMatrix = computed(() => canEditDraft.value && !workspace.value.special_source?.read_only)
+const loosePieceEditor = computed(() => workspace.value.loose_piece_editor || {
+	doctype: "YRP Goods Received Note",
+	dimensions: [
+		{ fieldname: "received_type", label: "Accepted Type", options: "YRP Received Type", mandatory: 1 },
+		{ fieldname: "lot", label: "Lot", options: "SD YRP Lot", mandatory: 0 },
+	],
+	default_dimensions: { received_type: "Accepted" },
+	locked_dimensions: [],
+	item_filters: { is_stock_item: 1, disabled: 0, variant_of: ["is", "not set"] },
+})
+function loadLoosePieceSchema(_operation, item) { return getLoosePieceItemSchema(item) }
+async function openLoosePieceGrn() {
+	loosePieceOpen.value = true
+	await nextTick()
+	loosePieceSection.value?.scrollIntoView?.({ behavior: "smooth", block: "start" })
+}
+async function applyFgStock(payload) {
+	fgStockPayload.value = clone(payload)
+	fgStockOpen.value = false
+	if (currentName.value) {
+		await save(false)
+		return
+	}
+	markDirty()
+	toast.add({ severity: "info", summary: "FG Stock details saved", detail: "Save and submit this GRN to create the SD YRP FG Stock Entry.", life: 4000 })
+}
+async function clearFgStock() {
+	fgStockPayload.value = null
+	fgStockOpen.value = false
+	if (currentName.value) {
+		await save(false)
+		return
+	}
+	markDirty()
+}
 const canAddSplit = computed(() => canEditDraft.value && canAddReceiptSplit(workspace.value))
 // A Cut Panel Movement decides exact or collapsed bundle handling for its GRN.
 const cutPanelMovementOwned = computed(() => Boolean(form.cut_panel_movement || workspace.value.record?.cut_panel_movement))
@@ -511,6 +615,7 @@ const headerFacts = computed(() => [
 	["Process", workspace.value.record?.process_name || form.process_name, "YRP Process"],
 	["Item", workspace.value.record?.item || form.item, "Item"],
 	["Supplier", workspace.value.record?.supplier || form.supplier, "Supplier", workspace.value.record?.supplier_name || workspace.value.record?.supplier || form.supplier],
+	["FG Stock Entry", workspace.value.record?.sd_fg_stock_entry || form.sd_fg_stock_entry, "SD YRP FG Stock Entry"],
 ].map(([label, name, doctype, value = name]) => ({ label, value, doctype, name })).filter(({ value }) => value))
 const transferPercent = computed(() => Math.max(0, Math.min(100, Number(workspace.value.record?.ste_transferred_percent || (workspace.value.record?.transfer_complete ? 100 : 0)))))
 const inspectionEntries = computed(() => workspace.value.inspection?.entries || workspace.value.related?.inspection_entries || [])
@@ -588,6 +693,10 @@ function clearWorkspaceState(name = "") {
 	for (const key of Object.keys(form)) delete form[key]
 	itemGroups.value = []
 	correctionGroups.value = []
+	loosePieceGroups.value = []
+	loosePieceOpen.value = false
+	fgStockPayload.value = null
+	fgStockOpen.value = false
 	dirty.value = false
 	editingSubmitted.value = false
 	calculationOpen.value = false
@@ -614,6 +723,10 @@ function applyWorkspace(nextWorkspace) {
 	itemGroups.value = prepareActualDiaGroups(normalizeGroups(workspace.value.matrices?.items || workspace.value.item_groups || []), actualDia.value)
 	correctionGroups.value = clone(workspace.value.matrices?.correction_items || workspace.value.correction_item_groups || [])
 	for (const correction of correctionGroups.value) correction.item_details = normalizeGroups(correction.item_details || [])
+	loosePieceGroups.value = clone(workspace.value.loose_piece_items || [])
+	loosePieceOpen.value = loosePieceGroups.value.length > 0
+	fgStockPayload.value = workspace.value.fg_stock_payload ? clone(workspace.value.fg_stock_payload) : null
+	fgStockOpen.value = false
 	if (!workspace.value.capabilities?.calculate) calculationOpen.value = false
 	if (!workspace.value.capabilities?.create_inspection) inspectionOpen.value = false
 	activeTab.value = "overview"
@@ -765,6 +878,8 @@ async function save(submit) {
 				...clone(form),
 				item_details: clone(itemGroups.value),
 				correction_item_details: clone(correctionGroups.value),
+				...(loosePieceOpen.value || loosePieceGroups.value.length ? { loose_piece_items: clone(loosePieceGroups.value) } : {}),
+				sd_fg_stock_entry_payload: fgStockPayload.value ? clone(fgStockPayload.value) : null,
 			}
 		const saved = await saveGoodsReceivedNote(values, {
 			name: requestedName,
@@ -773,7 +888,11 @@ async function save(submit) {
 		})
 		if (actionIsStale(sequence, requestedRouteName)) return
 		applyWorkspace(saved || {})
-		toast.add({ severity: "success", summary: submit ? "Goods Received Note submitted" : "Goods Received Note saved", detail: workspace.value.record?.name || "Your changes are saved.", life: 3500 })
+		const fgCreated = workspace.value.record?.sd_fg_stock_entry
+		const detail = submit && fgCreated
+			? `${workspace.value.record?.name || ""} · FG Stock Entry ${fgCreated} created.`
+			: workspace.value.record?.name || "Your changes are saved."
+		toast.add({ severity: "success", summary: submit ? "Goods Received Note submitted" : "Goods Received Note saved", detail, life: 4500 })
 		emit("changed", workspace.value)
 	} catch (reason) {
 		if (actionIsStale(sequence, requestedRouteName)) return
@@ -1188,4 +1307,7 @@ function documentDeleted() {
 @media (max-width: 620px) { :global(.fabric-action-dialog) { width: 100vw !important; height: 100dvh !important; max-height: 100dvh !important; margin: 0; border-radius: 0; } :global(.fabric-action-dialog .p-dialog-content) { flex: 1; overflow-y: auto; } }
 .collapsed-stock-notice { margin: 0 0 var(--erp-space-3); padding: 8px 10px; color: var(--erp-text); font-size: var(--erp-font-size-caption); border-left: 3px solid var(--erp-warning, #d97706); background: color-mix(in srgb, var(--erp-warning, #d97706) 10%, var(--erp-surface)); }
 .collapsed-stock-notice.is-ticked { border-left-color: var(--erp-accent); background: var(--erp-accent-soft); }
+.grn-fg-stock-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 var(--erp-space-3); padding: 10px 14px; border: 1px solid var(--erp-accent-border); border-radius: var(--erp-panel-radius); background: var(--erp-accent-soft); color: var(--erp-text); font-size: var(--erp-font-size-caption); }
+.grn-fg-stock-banner > div:first-child { display: grid; gap: 2px; }
+.grn-fg-stock-banner > div:last-child { display: flex; align-items: center; gap: 4px; }
 </style>

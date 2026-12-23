@@ -17038,6 +17038,43 @@
  },
  {
   "doctype": "Custom Field",
+  "dt": "YRP Goods Received Note",
+  "fieldname": "sd_loose_piece_items",
+  "fieldtype": "Table",
+  "insert_after": "correction_item_details",
+  "label": "Loose Piece Items",
+  "module": "Essdee YRP",
+  "name": "YRP Goods Received Note-sd_loose_piece_items",
+  "options": "SD YRP GRN Loose Piece Item"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "YRP Goods Received Note",
+  "fieldname": "sd_fg_stock_entry_payload",
+  "fieldtype": "JSON",
+  "hidden": 1,
+  "insert_after": "sd_loose_piece_items",
+  "label": "FG Stock Entry Payload",
+  "module": "Essdee YRP",
+  "name": "YRP Goods Received Note-sd_fg_stock_entry_payload",
+  "no_copy": 1
+ },
+ {
+  "allow_on_submit": 1,
+  "doctype": "Custom Field",
+  "dt": "YRP Goods Received Note",
+  "fieldname": "sd_fg_stock_entry",
+  "fieldtype": "Link",
+  "insert_after": "sd_fg_stock_entry_payload",
+  "label": "FG Stock Entry",
+  "module": "Essdee YRP",
+  "name": "YRP Goods Received Note-sd_fg_stock_entry",
+  "no_copy": 1,
+  "options": "SD YRP FG Stock Entry",
+  "read_only": 1
+ },
+ {
+  "doctype": "Custom Field",
   "dt": "YRP Item Production Detail",
   "fieldname": "original_process_rows",
   "fieldtype": "JSON",

@@ -29,7 +29,10 @@ def get_initial_payload(against, against_id):
 	if not grn.get("is_internal_unit") or grn.get("transfer_complete"):
 		return sources
 
-	moved = [flt(row.get("ste_received_quantity")) for row in grn.get("items") or []]
+	moved = [
+		flt(row.get("ste_received_quantity"))
+		for row in (grn.get("items") or []) + (grn.get("sd_loose_piece_items") or [])
+	]
 	if any(quantity > 0.0001 for quantity in moved):
 		frappe.throw(
 			_(

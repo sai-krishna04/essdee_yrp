@@ -289,6 +289,10 @@ export function getFabricStockItemSchema(operation, item) {
 	return callMethod(`${WORKSPACE_METHOD}.get_stock_item_schema`, { operation, item })
 }
 
+export function getLoosePieceItemSchema(item) {
+	return callMethod("essdee_yrp.loose_piece_grn.get_loose_piece_item_schema", { item })
+}
+
 export function getStockUpdateRates(row, warehouse) {
 	return callMethod("yrp.yrp_stock.doctype.yrp_stock_update.yrp_stock_update.get_stock_update_rates", {
 		item: row.name,

@@ -29,7 +29,6 @@ from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	get_purchase_order_defaults,
 	get_purchase_order_lot_fieldname,
 	get_purchase_order_lot_options,
-	make_grn_completion,
 	validate_purchase_order_lot,
 )
 from yrp.yrp.doctype.yrp_supplier.yrp_supplier import get_primary_address
@@ -49,8 +48,27 @@ from essdee_yrp.garment_grn import (
 	calculate_grn_receivables,
 	get_grn_calculation_context,
 )
+from essdee_yrp.grn_fg_stock import (
+	FG_STOCK_LINK_FIELD,
+	FG_STOCK_PAYLOAD_FIELD,
+	can_create_fg_stock,
+	has_fg_stock_fields,
+	normalize_and_validate_fg_stock_payload,
+	parse_fg_stock_payload,
+	serialize_fg_stock_payload,
+)
 from essdee_yrp.identical_receivables import merge_grn_receivable_rows
 from essdee_yrp.item_matrix import get_duplicate_row_message
+from essdee_yrp.loose_piece_grn import (
+	LOOSE_PIECE_FIELDS,
+	LOOSE_PIECE_TABLE,
+	can_use_loose_piece_grn,
+	get_loose_piece_editor,
+	group_loose_piece_items,
+	has_loose_piece_table,
+	make_grn_completion,
+	unpack_loose_piece_groups,
+)
 from essdee_yrp.overrides.goods_received_note import (
 	_lock_versioned_cloth_lot,
 	get_empty_draft_rows,
@@ -118,6 +136,7 @@ GOODS_RECEIVED_NOTE_FIELDS = (
 	"total_packing_pieces",
 	"total_receivable_cost",
 	"total_delivered_qty",
+	"sd_fg_stock_entry",
 )
 
 GOODS_RECEIVED_NOTE_EDITOR_FIELDS = (
@@ -184,6 +203,7 @@ GOODS_RECEIVED_NOTE_RECORD_FIELDS = (
 	"transfer_complete",
 	"ste_transferred",
 	"ste_transferred_percent",
+	"sd_fg_stock_entry",
 )
 
 SPECIAL_SOURCE_FIELDS = (
@@ -478,6 +498,16 @@ def _capability_candidates(doc, related: Mapping, inspection: Mapping) -> dict[s
 			"eligible": bool(related.get("inspection_entries")),
 		},
 		"complete_transfer": {"label": _("Complete Transfer"), "eligible": can_complete},
+		"create_loose_piece_grn": {
+			"label": _("Create Loose Piece GRN"),
+			"permission": "write",
+			"eligible": can_use_loose_piece_grn(doc),
+		},
+		"create_fg_stock": {
+			"label": _("Create FG Stock"),
+			"permission": "write",
+			"eligible": can_create_fg_stock(doc),
+		},
 		"prepare_sms": {"label": _("Send SMS"), "eligible": notifications["sms"]},
 		"prepare_whatsapp": {
 			"label": _("Send WhatsApp"),
@@ -512,6 +542,14 @@ def get_goods_received_note_workspace(name: str | None = None, source=None) -> d
 			doc.against = original.get("against")
 			doc.against_id = original.get("against_id")
 			doc.delivery_challan = original.get("delivery_challan")
+			if has_loose_piece_table(doc):
+				doc.set(
+					LOOSE_PIECE_TABLE,
+					[
+						{field: row.get(field) for field in LOOSE_PIECE_FIELDS}
+						for row in (original.get(LOOSE_PIECE_TABLE) or [])
+					],
+				)
 			defaults = {
 				"item_details": item_matrix,
 				"correction_item_details": correction_matrix,
@@ -564,6 +602,9 @@ def get_goods_received_note_workspace(name: str | None = None, source=None) -> d
 			# Compatibility keys used by the common popup shell.
 			"item_groups": item_matrix,
 			"correction_item_groups": correction_matrix,
+			"loose_piece_items": group_loose_piece_items(doc),
+			"loose_piece_editor": get_loose_piece_editor(doc),
+			"fg_stock_payload": parse_fg_stock_payload(doc.get(FG_STOCK_PAYLOAD_FIELD)),
 			"details": workspace["fields"],
 		}
 	)
@@ -719,6 +760,16 @@ def _new_workspace(doc, defaults: Mapping, can_submit: bool) -> dict:
 		"capabilities": {
 			"save": {"label": _("Save")},
 			**({"submit": {"label": _("Submit")}} if can_submit else {}),
+			**(
+				{"create_loose_piece_grn": {"label": _("Create Loose Piece GRN")}}
+				if can_use_loose_piece_grn(doc)
+				else {}
+			),
+			**(
+				{"create_fg_stock": {"label": _("Create FG Stock")}}
+				if can_create_fg_stock(doc)
+				else {}
+			),
 		},
 		"print_formats": [],
 		"values": _document_values(doc, readable_fields),
@@ -733,6 +784,9 @@ def _new_workspace(doc, defaults: Mapping, can_submit: bool) -> dict:
 		"related": {},
 		"item_groups": item_matrix,
 		"correction_item_groups": correction_matrix,
+		"loose_piece_items": group_loose_piece_items(doc),
+		"loose_piece_editor": get_loose_piece_editor(doc),
+		"fg_stock_payload": parse_fg_stock_payload(doc.get(FG_STOCK_PAYLOAD_FIELD)),
 	}
 	workspace["details"] = workspace["fields"]
 	return workspace
@@ -1258,6 +1312,21 @@ def save_goods_received_note(
 		)
 	doc.set("items", items)
 	doc.set("correction_items", corrections)
+	if (
+		not submitted_update
+		and not _special_source_context(doc)["read_only"]
+		and has_loose_piece_table(doc)
+		and "loose_piece_items" in values
+	):
+		doc.set(LOOSE_PIECE_TABLE, unpack_loose_piece_groups(values.get("loose_piece_items"), doc))
+	if (
+		not submitted_update
+		and not _special_source_context(doc)["read_only"]
+		and has_fg_stock_fields(doc)
+		and FG_STOCK_PAYLOAD_FIELD in values
+	):
+		normalized_fg = normalize_and_validate_fg_stock_payload(values.get(FG_STOCK_PAYLOAD_FIELD))
+		doc.set(FG_STOCK_PAYLOAD_FIELD, serialize_fg_stock_payload(normalized_fg))
 	from essdee_yrp.fabric_grn import validate_actual_dia_rows
 
 	validate_actual_dia_rows(doc)

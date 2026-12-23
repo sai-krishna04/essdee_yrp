@@ -776,6 +776,7 @@ override_doctype_class = {
 	"YRP Bill Tracking": "essdee_yrp.overrides.bill_tracking.EssdeeYRPBillTracking",
 	"YRP Delivery Challan": "essdee_yrp.overrides.delivery_challan.EssdeeDeliveryChallan",
 	"YRP Goods Received Note": "essdee_yrp.overrides.goods_received_note.EssdeeGoodsReceivedNote",
+	"YRP Stock Entry": "essdee_yrp.overrides.stock_entry.EssdeeYRPStockEntry",
 	"YRP Item Production Detail": "essdee_yrp.overrides.item_production_detail.EssdeeItemProductionDetail",
 	"YRP Process Cost": "essdee_yrp.overrides.process_cost.EssdeeProcessCost",
 	"YRP Purchase Invoice": "essdee_yrp.overrides.purchase_invoice.EssdeePurchaseInvoice",
@@ -788,6 +789,7 @@ override_doctype_class = {
 #
 override_whitelisted_methods = {
 	"yrp.yrp.doctype.yrp_bill_tracking.yrp_bill_tracking.cancel_vendor_bill": "essdee_yrp.overrides.bill_tracking.cancel_vendor_bill",
+	"yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note.make_grn_completion": "essdee_yrp.loose_piece_grn.make_grn_completion",
 	# ERP's existing PI hooks call the production_api-era Bill Tracking routes.
 	# Keep those stable while adapting their ERP PI name to F16's local PI Link.
 	"production_api.production_api.doctype.vendor_bill_tracking.vendor_bill_tracking.close_vendor_bill": "essdee_yrp.erp_purchase_invoice.close_bill_tracking_from_erp",
@@ -951,3 +953,8 @@ for _attribute_link_doctype in [
 		*_existing_mixins,
 		"yrp.attribute_links.AttributeLinkStorageMixin",
 	]
+
+standard_queries = {
+	"Supplier": "essdee_yrp.api.link_search.supplier_query",
+	"SD YRP Cutter": "essdee_yrp.cutter_filter.cutter_query",
+}

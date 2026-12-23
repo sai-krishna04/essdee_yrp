@@ -47,7 +47,8 @@ class SDYRPFGStockEntry(Document):
 			)
 
 	def before_submit(self):
-		_validate_warehouse_user(self.warehouse)
+		if not self.flags.ignore_permissions:
+			_validate_warehouse_user(self.warehouse)
 
 	def on_submit(self):
 		if self.yrp_stock_entry:
@@ -57,15 +58,23 @@ class SDYRPFGStockEntry(Document):
 			frappe.throw(_("The linked YRP Stock Entry is not valid for this document."))
 
 		stock_entry = self._make_yrp_stock_entry()
+		if self.flags.ignore_permissions:
+			stock_entry.flags.ignore_permissions = True
 		stock_entry.insert()
+		if self.flags.ignore_permissions:
+			stock_entry.flags.ignore_permissions = True
 		stock_entry.submit()
 		self.db_set("yrp_stock_entry", stock_entry.name, update_modified=False)
 
 	def before_cancel(self):
-		self.ignore_linked_doctypes = (
-			"YRP Stock Entry",
-			"YRP Stock Ledger Entry",
-			"YRP Repost Item Valuation",
+		self.ignore_linked_doctypes = tuple(
+			{
+				*tuple(getattr(self, "ignore_linked_doctypes", ()) or ()),
+				"YRP Stock Entry",
+				"YRP Stock Ledger Entry",
+				"YRP Repost Item Valuation",
+				"YRP Goods Received Note",
+			}
 		)
 		if self.yrp_stock_entry:
 			stock_entry = frappe.get_doc("YRP Stock Entry", self.yrp_stock_entry)
@@ -75,6 +84,8 @@ class SDYRPFGStockEntry(Document):
 				# The child Stock Entry is generated and owned by this FG voucher. Its
 				# backlink must not prevent the parent-controlled cancellation.
 				stock_entry.ignore_linked_doctypes = (self.doctype,)
+				if self.flags.ignore_permissions:
+					stock_entry.flags.ignore_permissions = True
 				stock_entry.cancel()
 			return
 
@@ -91,7 +102,8 @@ class SDYRPFGStockEntry(Document):
 			self._cancel_migrated_ledger_entries()
 
 	def _make_yrp_stock_entry(self):
-		frappe.has_permission("YRP Stock Entry", "create", throw=True)
+		if not self.flags.ignore_permissions:
+			frappe.has_permission("YRP Stock Entry", "create", throw=True)
 		doc = frappe.new_doc("YRP Stock Entry")
 		doc.purpose = "Material Consumed" if self.consumed else "Material Receipt"
 		doc.edit_posting_date_and_time = 1
