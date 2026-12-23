@@ -7,11 +7,15 @@
 					<select v-model="workOrder" class="erp-native-select"><option v-for="row in openWorkOrders" :key="row.name" :value="row.name">{{ row.name }}</option></select>
 				</label>
 				<label class="simple-field"><span class="required">Cutter</span>
-					<select v-model="cutter" class="erp-native-select"><option value="" /><option v-for="name in lot.cutters || []" :key="name" :value="name">{{ name }}</option></select>
+					<select v-model="cutter" class="erp-native-select">
+						<option value="" />
+						<option v-for="option in availableCutters" :key="option.name" :value="option.name">{{ option.label }}</option>
+					</select>
 				</label>
 				<label class="simple-field"><span class="required">Colour</span>
 					<select v-model="colour" class="erp-native-select"><option v-for="name in lot.colours || []" :key="name" :value="name">{{ name }}</option></select>
 				</label>
+				<DateField v-model="processedDate" label="Processed Date" required />
 			</div>
 
 			<div class="simple-entry-sizes__head">
@@ -66,6 +70,8 @@ import SelectButton from "primevue/selectbutton"
 import { computed, reactive, ref, watch } from "vue"
 
 import { createSimpleEntry, getEntryFields } from "../../../api/simpleCutting.js"
+import DateField from "../../../components/common/DateField.vue"
+import { todayIso } from "../../../components/reports/reportUtils.js"
 import SimpleColourField from "./SimpleColourField.vue"
 import SimpleFabricRows from "./SimpleFabricRows.vue"
 import { ENTRY_UOMS, balanceToCut, defaultEntryWorkOrder, defaultPanels, entrySizes, entryTotals, formatNumber, toPieces } from "./simpleCutting.js"
@@ -79,6 +85,7 @@ const emit = defineEmits(["update:visible", "saved"])
 const workOrder = ref("")
 const cutter = ref("")
 const colour = ref("")
+const processedDate = ref(todayIso())
 const uom = ref("Piece")
 const quantities = reactive({})
 const panels = ref([])
@@ -91,6 +98,14 @@ const saving = ref(false)
 let fieldsRequest = 0
 
 const openWorkOrders = computed(() => (props.lot.work_orders || []).filter((row) => (row.open_status || "Open") === "Open"))
+const availableCutters = computed(() => {
+	const raw = props.lot.cutters_by_work_order?.[workOrder.value] ?? props.lot.cutters ?? []
+	return raw.map((entry) => {
+		if (typeof entry === "string") return { name: entry, label: entry }
+		const detail = [entry.branch, entry.department, entry.designation].filter(Boolean).join(" · ")
+		return { name: entry.name, label: detail ? `${entry.name} (${detail})` : entry.name }
+	})
+})
 const balance = computed(() => balanceToCut(props.lot.order).find((row) => row.colour === colour.value)?.values || {})
 const totals = computed(() => entryTotals(quantities, uom.value, props.lot.panels, panels.value))
 const fabricOptions = computed(() => props.lot.fabric_options?.[workOrder.value] || [])
@@ -99,6 +114,7 @@ function reset() {
 	workOrder.value = defaultEntryWorkOrder(props.lot.work_orders)
 	cutter.value = ""
 	colour.value = props.lot.colours?.[0] || ""
+	processedDate.value = todayIso()
 	uom.value = "Piece"
 	for (const key of Object.keys(quantities)) delete quantities[key]
 	panels.value = defaultPanels(props.lot.panels)
@@ -121,7 +137,7 @@ async function loadFields() {
 }
 
 function validationError() {
-	if (!workOrder.value || !cutter.value || !colour.value) return "Work Order, Cutter and Colour are required."
+	if (!workOrder.value || !cutter.value || !colour.value || !processedDate.value) return "Work Order, Cutter, Colour and Processed Date are required."
 	if (!entrySizes(props.lot.sizes, quantities).length) return "Enter a quantity for at least one size."
 	if (!panels.value.length) return "Tick at least one panel."
 	if (fields.value.major_colour && !majorColour.value) return "Major Colour is required."
@@ -137,6 +153,7 @@ async function save() {
 	try {
 		const payload = await createSimpleEntry({
 			lot: props.lot.lot, work_order: workOrder.value, cutter: cutter.value, colour: colour.value,
+			processed_date: processedDate.value,
 			sizes: entrySizes(props.lot.sizes, quantities), uom: uom.value, panels: panels.value,
 			major_colour: majorColour.value || null, set_colour: setColour.value || null,
 			fabric: fabric.value.length ? fabric.value : null,
@@ -152,6 +169,9 @@ async function save() {
 
 watch(() => props.visible, (visible) => { if (visible) reset() }, { immediate: true })
 watch([workOrder, colour, panels], loadFields)
+watch(availableCutters, (options) => {
+	if (cutter.value && !options.some((opt) => opt.name === cutter.value)) cutter.value = ""
+})
 </script>
 
 <style scoped>

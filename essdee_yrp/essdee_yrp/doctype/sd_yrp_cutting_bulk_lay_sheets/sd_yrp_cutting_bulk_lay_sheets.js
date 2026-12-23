@@ -28,6 +28,10 @@ frappe.ui.form.on("SD YRP Cutting Bulk Lay Sheets", {
         frm.set_query("active_cutting_laysheet", () => ({
             filters: { cutting_bulk_lay_sheet: frm.doc.name },
         }));
+        frm.set_query("cutter", (doc) => ({
+            query: "essdee_yrp.cutter_filter.cutter_query",
+            filters: doc.from_location ? { supplier: doc.from_location } : {},
+        }));
     },
 
     refresh(frm) {

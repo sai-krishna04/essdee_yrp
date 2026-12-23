@@ -68,9 +68,11 @@ def get_lot_work_orders(lot):
 @frappe.whitelist()
 def get_simple_lots(search=None):
 	check_simple_user()
-	filters = {"lot": ["like", f"%{search}%"]} if search else None
+	needle = (search or "").strip().casefold()
 	lots = {}
-	for row in get_unit_work_orders(filters):
+	for row in get_unit_work_orders():
+		if needle and needle not in (row.lot or "").casefold() and needle not in (row.item or "").casefold():
+			continue
 		lots.setdefault(row.lot, []).append(row)
 	order = frappe.get_all(
 		"SD YRP Lot", filters={"name": ["in", list(lots)]}, order_by="creation desc, name desc", pluck="name"
@@ -99,6 +101,7 @@ def get_lot_card(lot, work_orders):
 		"lot": lot,
 		"item": work_orders[0].item,
 		"work_orders": [row.name for row in work_orders],
+		"suppliers": sorted({row.supplier for row in work_orders if row.get("supplier")}),
 		"entries": len(laysheets),
 		"last_entry_date": laysheets[0].posting_date if laysheets else None,
 		"status": get_lot_status(lot, work_orders, len(laysheets)),
@@ -139,15 +142,36 @@ def get_current_process(lot, cutting_work_orders):
 @frappe.whitelist()
 def get_simple_work_orders(search=None):
 	check_simple_user()
-	filters = {"name": ["like", f"%{search}%"]} if search else None
-	fields = ("name", "lot", "item", "supplier", "supplier_name", "open_status", "total_quantity", "docstatus")
-	drafts = get_unit_work_orders({**(filters or {}), "docstatus": 0})
-	rows = get_unit_work_orders(filters)
-	rows += get_stitching_work_orders({row.lot for row in rows}, filters)
+	needle = (search or "").strip().casefold()
+	fields = (
+		"name",
+		"lot",
+		"item",
+		"process_name",
+		"supplier",
+		"supplier_name",
+		"open_status",
+		"total_quantity",
+		"docstatus",
+	)
+	drafts = get_unit_work_orders({"docstatus": 0})
+	rows = get_unit_work_orders()
+	rows += get_stitching_work_orders({row.lot for row in rows})
+	by_name = {row.name: row for row in drafts + rows}
+	ordered = sorted(by_name.values(), key=lambda row: (row.creation, row.name), reverse=True)
+	if needle:
+		ordered = [
+			row
+			for row in ordered
+			if any(
+				needle in str(row.get(field) or "").casefold()
+				for field in ("name", "lot", "item", "process_name", "supplier", "supplier_name")
+			)
+		]
 	return {
 		"work_orders": [
 			{**{field: row.get(field) for field in fields}, "posting_date": row.creation.date()}
-			for row in drafts + rows
+			for row in ordered
 		],
 		"suppliers": get_user_units(),
 	}
@@ -192,11 +216,26 @@ def get_simple_lot(lot):
 
 
 def build_lot(lot, work_orders):
+	from essdee_yrp.cutter_filter import get_cutters_for_unit
+
 	lot_doc = frappe.get_doc("SD YRP Lot", lot)
 	ipd = frappe.get_cached_doc("YRP Item Production Detail", lot_doc.production_detail)
 	sizes = get_ipd_primary_values(ipd.name)
 	order = get_order_grid(lot_doc, ipd, sizes)
 	entries = entry_rows.get_entries(lot)
+	cutters_by_work_order = {
+		row.name: get_cutters_for_unit(
+			cutting_location=row.get("cutting_location"),
+			supplier=row.get("supplier"),
+			with_details=True,
+		)
+		for row in work_orders
+	}
+	default_cutters = (
+		[rec["name"] for rec in cutters_by_work_order[work_orders[0].name]]
+		if work_orders
+		else get_cutters_for_unit()
+	)
 	return {
 		"lot": lot,
 		"item": lot_doc.item,
@@ -208,7 +247,8 @@ def build_lot(lot, work_orders):
 		"work_orders": [get_work_order_row(row) for row in work_orders],
 		"sizes": sizes,
 		"colours": [row["colour"] for row in order["rows"]],
-		"cutters": frappe.get_all("SD YRP Cutter", pluck="name", order_by="name"),
+		"cutters": default_cutters,
+		"cutters_by_work_order": cutters_by_work_order,
 		"order": order,
 		"panels": get_panels(ipd),
 		"fabric_options": {row.name: get_fabric_options(row) for row in work_orders},

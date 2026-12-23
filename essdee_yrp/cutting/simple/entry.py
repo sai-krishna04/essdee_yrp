@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import flt, nowdate
+from frappe.utils import flt, getdate, nowdate
 from yrp.yrp.doctype.yrp_item_production_detail.yrp_item_production_detail import get_ipd_primary_values
 
 from essdee_yrp.cutting.simple import entries
@@ -19,7 +19,17 @@ LAYSHEET_MODULE = "essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_laysheet.sd_yrp_
 
 @frappe.whitelist()
 def create_simple_entry(
-	lot, work_order, cutter, colour, sizes, uom, panels, major_colour=None, set_colour=None, fabric=None
+	lot,
+	work_order,
+	cutter,
+	colour,
+	sizes,
+	uom,
+	panels,
+	major_colour=None,
+	set_colour=None,
+	fabric=None,
+	processed_date=None,
 ):
 	"""Record one cut lay and build its plan, marker, LaySheet, bundles and GRN in the background."""
 	check_simple_user()
@@ -29,11 +39,13 @@ def create_simple_entry(
 		frappe.throw(_("Update the Process Cost of Work Order {0} before making a cutting entry.").format(wo.name))
 	with as_system_user() as user:
 		check_fabric_delivered(wo)
-		values = get_entry_values(wo, cutter, colour, sizes, uom, panels, major_colour, set_colour, fabric)
+		values = get_entry_values(
+			wo, cutter, colour, sizes, uom, panels, major_colour, set_colour, fabric, processed_date
+		)
 		plan = get_or_create_plan(wo, user)
 		marker = make_marker(plan, values)
 		laysheet = make_laysheet(plan, marker, values)
-		post_entry(laysheet, wo, user)
+		post_entry(laysheet, wo, user, processed_date=values.processed_date)
 	from essdee_yrp.cutting.simple.lot_workspace import get_simple_lot
 
 	return get_simple_lot(lot)
@@ -52,14 +64,20 @@ def check_fabric_delivered(wo):
 		)
 
 
-def get_entry_values(wo, cutter, colour, sizes, uom, panels, major_colour, set_colour, fabric):
+def get_entry_values(
+	wo, cutter, colour, sizes, uom, panels, major_colour, set_colour, fabric, processed_date=None
+):
 	if not cutter or not frappe.db.exists("SD YRP Cutter", cutter):
 		frappe.throw(_("Select a Cutter."))
+	from essdee_yrp.cutter_filter import validate_cutter_for_unit
+
+	validate_cutter_for_unit(cutter, supplier=wo.supplier)
 	ipd = frappe.get_cached_doc("YRP Item Production Detail", wo.production_detail)
 	if colour not in entries.get_lot_colours(wo.lot, ipd):
 		frappe.throw(_("Colour {0} is not in Lot {1}.").format(colour, wo.lot))
 	panels = get_panels(ipd, panels)
 	choices = entries.get_colour_choices(wo, panels, colour)
+	resolved_date = str(getdate(processed_date)) if processed_date else nowdate()
 	return frappe._dict(
 		cutter=cutter,
 		colour=colour,
@@ -68,6 +86,7 @@ def get_entry_values(wo, cutter, colour, sizes, uom, panels, major_colour, set_c
 		major_colour=entries.resolve_choice(choices["major_colour"], major_colour, _("Major Colour")),
 		set_colour=entries.resolve_choice(choices["set_colour"], set_colour, _("Set Colour")),
 		fabric=get_fabric_rows(wo, fabric),
+		processed_date=resolved_date,
 	)
 
 
@@ -228,10 +247,10 @@ def make_laysheet(plan, marker, values):
 	return frappe.get_doc("SD YRP Cutting LaySheet", created["name"])
 
 
-def post_entry(cls_doc, wo, user):
+def post_entry(cls_doc, wo, user, processed_date=None):
 	laysheet = frappe.get_module(LAYSHEET_MODULE)
 	assert_cut_bundle_cancelled_lot(cls_doc.lot)
-	grn = laysheet.post_laysheet_outputs(cls_doc, wo.name)
+	grn = laysheet.post_laysheet_outputs(cls_doc, wo.name, actual_date=processed_date)
 	laysheet.mark_labels_printed(cls_doc.name, grn)
 	stamp_user(user, cls_doc, grn)
 

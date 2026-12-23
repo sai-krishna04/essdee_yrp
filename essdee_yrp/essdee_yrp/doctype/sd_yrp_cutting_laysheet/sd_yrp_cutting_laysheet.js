@@ -74,6 +74,15 @@ frappe.ui.form.on("SD YRP Cutting LaySheet", {
                 }
             }
         })
+        frm.set_query("cutter", (doc) => {
+            const filters = {}
+            if (doc.cutting_plan) filters.cutting_plan = doc.cutting_plan
+            if (doc.cutting_order) filters.cutting_order = doc.cutting_order
+            return {
+                query: "essdee_yrp.cutter_filter.cutter_query",
+                filters,
+            }
+        })
         frm.set_query("cutting_order", ()=> {
             return{
                 filters: {
