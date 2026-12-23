@@ -101,7 +101,10 @@
   "navigation_access_section",
   "desk_access_roles",
   "column_break_navigation_access",
-  "web_access_roles"
+  "web_access_roles",
+  "supplier_preference_tab",
+  "supplier_preference_section",
+  "supplier_preference"
  ],
  "fields": [
   {
@@ -674,6 +677,23 @@
    "fieldtype": "Table MultiSelect",
    "label": "Web Access Roles",
    "options": "SD YRP Navigation Access Role"
+  },
+  {
+   "fieldname": "supplier_preference_tab",
+   "fieldtype": "Tab Break",
+   "label": "Supplier Preference"
+  },
+  {
+   "fieldname": "supplier_preference_section",
+   "fieldtype": "Section Break",
+   "label": "Supplier Preference"
+  },
+  {
+   "description": "Map users to one or more documents (e.g. Supplier). When Supplier entries are mapped for a user, To Supplier pickers across Essdee YRP show only those suppliers.",
+   "fieldname": "supplier_preference",
+   "fieldtype": "Table",
+   "label": "Supplier Preference",
+   "options": "SD YRP Supplier Preference"
   }
  ],
  "issingle": 1,

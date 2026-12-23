@@ -1,0 +1,62 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "against",
+  "against_id",
+  "select_against_ids"
+ ],
+ "fields": [
+  {
+   "columns": 3,
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "default": "Supplier",
+   "fieldname": "against",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Against",
+   "options": "DocType",
+   "reqd": 1
+  },
+  {
+   "columns": 5,
+   "description": "Comma-separated document names for the selected Against DocType. Click Select Documents to pick multiple.",
+   "fieldname": "against_id",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Against ID",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "fieldname": "select_against_ids",
+   "fieldtype": "Button",
+   "in_list_view": 1,
+   "label": "Select Documents"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-22 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Essdee YRP",
+ "name": "SD YRP Supplier Preference",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

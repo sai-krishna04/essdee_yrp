@@ -107,6 +107,7 @@ import { withShortcutHint } from "../../utils/documentShortcuts.js"
 import FinishingDispatchEntry from "./components/FinishingDispatchEntry.vue"
 import { dispatchEntrySource, dispatchInitialState } from "./finishingEntries.js"
 import { setDispatchSupplier, warehouseFilters } from "./supplierWarehouse.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 import "./finishing.css"
 
 /** `basePath` is the department that owns the dispatch pages. */
@@ -223,7 +224,7 @@ async function setSupplier(side, supplier) {
 
 function openDispatch() {
 	dispatchOpen.value = true
-	setSupplier("from", workspace.value.dispatch_defaults?.from_supplier || "")
+	setSupplier("from", getDefaultFromSupplier() || workspace.value.dispatch_defaults?.from_supplier || "")
 }
 
 function dispatchStock() {

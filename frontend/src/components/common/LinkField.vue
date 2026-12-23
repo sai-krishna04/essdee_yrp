@@ -88,6 +88,7 @@ import { linkCreateValues } from "../../utils/quickEntry.js"
 import QuickEntryDialog from "./asyncQuickEntryDialog.js"
 import DocumentLink from "./DocumentLink.vue"
 import { formatDatesInText } from "../../utils/dateFormat.js"
+import { applySupplierPreferenceFilters, filterSupplierPreferenceRows } from "../../utils/supplierPreference.js"
 import { handleAutocompleteKey, withAutocompleteCompositionGuard } from "./autocompleteKeys.js"
 
 const AutoComplete = withAutocompleteCompositionGuard(PrimeAutoComplete)
@@ -113,6 +114,7 @@ const props = defineProps({
 	matchVisibleOnly: { type: Boolean, default: false },
 	fieldname: { type: String, default: "" },
 	allowVariants: { type: Boolean, default: false },
+	applySupplierPreference: { type: Boolean, default: false },
 	showClear: { type: Boolean, default: false },
 	showOpenButton: { type: Boolean, default: true },
 	required: { type: Boolean, default: false },
@@ -161,6 +163,15 @@ const optionLabel = computed(() => "label")
 // Item pickers hide variants server-side unless this field is an item-variant field.
 const searchesVariants = computed(() => props.allowVariants
 	|| /variant/i.test(`${props.fieldname} ${props.label} ${props.ariaLabel}`))
+const supplierPreferenceMeta = computed(() => ({
+	doctype: props.doctype,
+	fieldname: props.fieldname,
+	label: props.label,
+	placeholder: props.placeholder,
+	ariaLabel: props.ariaLabel,
+	applySupplierPreference: props.applySupplierPreference,
+}))
+const effectiveFilters = computed(() => applySupplierPreferenceFilters(props.filters, supplierPreferenceMeta.value))
 const resolvedInputId = computed(() => props.inputId || `link-field-${componentId}`)
 const hasIncompleteFilters = computed(() => Object.keys(props.filters || {}).length > 0
 	&& Object.values(props.filters || {}).some((value) => value === "" || value === null || value === undefined))
@@ -204,16 +215,19 @@ async function complete(event) {
 	searching.value = true
 	searchError.value = ""
 	try {
-		const rows = props.searchHandler
+		const rawRows = props.searchHandler
 			? await props.searchHandler(event.query || "")
 			: await searchLink(
 				props.doctype,
 				event.query || "",
-				props.filters,
+				effectiveFilters.value,
 				props.pageLength,
 				props.matchVisibleOnly,
 				{ allowVariants: searchesVariants.value },
 			)
+		const rows = props.searchHandler
+			? filterSupplierPreferenceRows(rawRows, supplierPreferenceMeta.value)
+			: rawRows
 		if (sequence !== requestSequence) return
 		suggestionSequence = sequence
 		// Re-arm PrimeVue's suggestions watcher after clearing the previous results.

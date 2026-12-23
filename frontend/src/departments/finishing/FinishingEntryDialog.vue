@@ -65,6 +65,7 @@ import { fillEntry, initialEntry } from "./finishingEntries.js"
 import { applyBoxQuantity } from "./plan/finishingBoxQuantities.js"
 import { prefilledEntry } from "./plan/finishingSourceEntries.js"
 import { setDispatchSupplier, warehouseFilters } from "./supplierWarehouse.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -113,7 +114,7 @@ function resetForm() {
 	const record = props.workspace.record || {}
 	Object.keys(form).forEach((key) => delete form[key])
 	Object.assign(form, {
-		from_location: options.value.delivery_location || "",
+		from_location: getDefaultFromSupplier() || options.value.delivery_location || "",
 		delivery_location: options.value.delivery_location || "",
 		actual_date: "",
 		selected_type: "balance",
@@ -219,7 +220,7 @@ function submit() {
 watch(() => [props.visible, props.action, props.sourceEntry], ([visible]) => {
 	if (!visible || !definition.value) return
 	resetForm()
-	if (definition.value.fields.includes("from_supplier")) setSupplier("from", options.value.delivery_location)
+	if (definition.value.fields.includes("from_supplier")) setSupplier("from", getDefaultFromSupplier() || options.value.delivery_location)
 	load()
 }, { immediate: true })
 </script>

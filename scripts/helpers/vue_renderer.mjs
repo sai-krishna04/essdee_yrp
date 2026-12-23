@@ -10,6 +10,7 @@ const { resolveGridColumns } = await import("../../frontend/src/components/commo
 const sharedModules = {
 	"attributeDisplay.js": await import("../../frontend/src/utils/attributeDisplay.js"),
 	"dateFormat.js": await import("../../frontend/src/utils/dateFormat.js"),
+	"supplierPreference.js": await import("../../frontend/src/utils/supplierPreference.js"),
 	"listBulkActions.js": await import("../../frontend/src/components/common/listBulkActions.js"),
 	"listClickFilters.js": await import("../../frontend/src/components/common/listClickFilters.js"),
 	"listDateRangeFilters.js": await import("../../frontend/src/components/common/listDateRangeFilters.js"),

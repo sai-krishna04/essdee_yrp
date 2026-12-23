@@ -30,10 +30,20 @@ async function woa_submitted_buttons(frm) {
 
 function woa_work_order_dialog(frm, open, bulk) {
 	const today = frappe.datetime.get_today()
+	const preferredSuppliers = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier
 	const fields = [
 		...(bulk ? [] : [{ fieldname: "lot_row", fieldtype: "Select", label: __("Lot"), reqd: 1, options: open.map((line) => ({ value: line.name, label: `${line.lot} · ${line.item}` })), default: open[0].name }]),
 		{ fieldname: "wo_date", fieldtype: "Date", label: __("WO Date"), reqd: 1, default: today },
-		{ fieldname: "source_location", fieldtype: "Link", options: "Supplier", label: bulk ? __("Source Stock Location") : __("Delivery Location"), reqd: 1 },
+		{
+			fieldname: "source_location",
+			fieldtype: "Link",
+			options: "Supplier",
+			label: bulk ? __("Source Stock Location") : __("Delivery Location"),
+			reqd: 1,
+			...(!bulk && Array.isArray(preferredSuppliers) && preferredSuppliers.length
+				? { get_query: () => ({ filters: { name: ["in", preferredSuppliers] } }) }
+				: {}),
+		},
 		{ fieldname: "column_break_dates", fieldtype: "Column Break" },
 		{ fieldname: "planned_start_date", fieldtype: "Date", label: __("Planned Start Date"), reqd: 1, default: today },
 		{ fieldname: "planned_end_date", fieldtype: "Date", label: __("Planned End Date"), reqd: 1 },

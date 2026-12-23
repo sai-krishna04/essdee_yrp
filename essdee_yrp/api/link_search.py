@@ -136,13 +136,17 @@ def link_search(
 	filters = _parse_filters(filters)
 	if doctype == "Item Attribute Value":
 		return _search_item_attribute_values(txt, filters, page_length)
+	if doctype == "SD YRP Cutter":
+		from essdee_yrp.cutter_filter import search_cutters_for_link
+
+		return search_cutters_for_link(txt, filters, page_length)
 	if doctype == "Item":
 		filters = get_item_scope_filters(filters, allow_variants)
 
 	meta = frappe.get_meta(doctype)
 	label_field = _label_field(meta)
 	match_fields = _match_fields(meta, label_field)
-	description_fields = [field for field in match_fields if field != label_field]
+	description_fields = [] if doctype == "Supplier" else [field for field in match_fields if field != label_field]
 	if match_visible_only:
 		match_fields = [label_field] if label_field else []
 		match_fields += description_fields
@@ -158,6 +162,10 @@ def link_search(
 	if txt:
 		like = f"%{txt}%"
 		or_filters = [["name", "like", like]] + [[f, "like", like] for f in match_fields]
+		if doctype == "Supplier":
+			address_matches = get_suppliers_matching_address(txt)
+			if address_matches:
+				or_filters.append(["name", "in", address_matches])
 
 	try:
 		page_len = int(page_length or 20)
@@ -173,7 +181,210 @@ def link_search(
 	)
 	if txt:
 		rows = _exact_matches_first(doctype, txt, filters, fields, page_len, rows, description_fields)
+	if doctype == "Supplier":
+		return _build_supplier_link_options(rows, label_field)
 	return [get_link_option(row, label_field, description_fields) for row in rows]
+
+
+def _build_supplier_link_options(rows, label_field):
+	details = get_supplier_search_details(rows)
+	options = []
+	for row in rows:
+		label = (row.get(label_field) if label_field else None) or row["name"]
+		option = {"name": row["name"], "label": label}
+		info = details.get(row["name"]) or {}
+		parts = [
+			value
+			for value in (info.get("city"), info.get("gst_state"))
+			if value and value not in (label, row["name"])
+		]
+		description = ", ".join(dict.fromkeys(parts))
+		if description:
+			option["description"] = description
+		options.append(option)
+	return options
+
+
+def get_supplier_search_details(rows_or_names):
+	"""Return `{supplier_name: {"city": ..., "gst_state": ...}}` from primary/linked Address."""
+	unique_names = []
+	seen = set()
+	for item in rows_or_names or []:
+		name = item.get("name") if isinstance(item, dict) else item
+		if name and name not in seen:
+			seen.add(name)
+			unique_names.append(name)
+
+	if not unique_names:
+		return {}
+
+	address_has_gst_state = frappe.get_meta("Address").has_field("gst_state")
+	gst_state_select = (
+		", TRIM(IFNULL(a.gst_state, '')) AS gst_state" if address_has_gst_state else ", '' AS gst_state"
+	)
+
+	details = {name: {"city": "", "gst_state": ""} for name in unique_names}
+
+	primary_rows = frappe.db.sql(
+		f"""
+		SELECT s.name AS supplier, TRIM(IFNULL(a.city, '')) AS city{gst_state_select}
+		FROM `tabSupplier` s
+		INNER JOIN `tabAddress` a ON a.name = s.supplier_primary_address
+		WHERE s.name IN %(suppliers)s
+			AND IFNULL(a.disabled, 0) = 0
+		""",
+		{"suppliers": unique_names},
+		as_dict=True,
+	)
+	for row in primary_rows:
+		entry = details[row["supplier"]]
+		if not entry["city"] and row.get("city"):
+			entry["city"] = row["city"]
+		if not entry["gst_state"] and row.get("gst_state"):
+			entry["gst_state"] = row["gst_state"]
+
+	remaining = [name for name in unique_names if not details[name]["city"] or not details[name]["gst_state"]]
+	if remaining:
+		linked_rows = frappe.db.sql(
+			f"""
+			SELECT dl.link_name AS supplier, TRIM(IFNULL(a.city, '')) AS city{gst_state_select}
+			FROM `tabDynamic Link` dl
+			INNER JOIN `tabAddress` a ON a.name = dl.parent
+			WHERE dl.parenttype = 'Address'
+				AND dl.link_doctype = 'Supplier'
+				AND dl.link_name IN %(suppliers)s
+				AND IFNULL(a.disabled, 0) = 0
+			ORDER BY IFNULL(a.is_primary_address, 0) DESC,
+				IFNULL(a.is_shipping_address, 0) DESC,
+				a.creation ASC
+			""",
+			{"suppliers": remaining},
+			as_dict=True,
+		)
+		for row in linked_rows:
+			entry = details[row["supplier"]]
+			if not entry["city"] and row.get("city"):
+				entry["city"] = row["city"]
+			if not entry["gst_state"] and row.get("gst_state"):
+				entry["gst_state"] = row["gst_state"]
+
+	return details
+
+
+def get_suppliers_matching_address(txt):
+	"""Return Supplier names whose primary or linked non-disabled Address city or GST State matches `txt`."""
+	text = (txt or "").strip()
+	if not text:
+		return []
+	address_has_gst_state = frappe.get_meta("Address").has_field("gst_state")
+	match_clause = (
+		"(a.city LIKE %(like)s OR a.gst_state LIKE %(like)s)" if address_has_gst_state else "a.city LIKE %(like)s"
+	)
+	rows = frappe.db.sql(
+		f"""
+		SELECT DISTINCT s.name AS supplier
+		FROM `tabSupplier` s
+		INNER JOIN `tabAddress` a ON a.name = s.supplier_primary_address
+		WHERE IFNULL(a.disabled, 0) = 0
+			AND {match_clause}
+		UNION
+		SELECT DISTINCT dl.link_name AS supplier
+		FROM `tabDynamic Link` dl
+		INNER JOIN `tabAddress` a ON a.name = dl.parent
+		WHERE dl.parenttype = 'Address'
+			AND dl.link_doctype = 'Supplier'
+			AND IFNULL(a.disabled, 0) = 0
+			AND {match_clause}
+		""",
+		{"like": f"%{text}%"},
+		as_dict=True,
+	)
+	return [row["supplier"] for row in rows if row.get("supplier")]
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def supplier_query(
+	doctype,
+	txt,
+	searchfield,
+	start,
+	page_len,
+	filters,
+	as_dict=False,
+	reference_doctype=None,
+	ignore_user_permissions=False,
+	link_fieldname=None,
+):
+	"""Standard Desk query for Supplier showing the supplier's town/city and GST State under its name."""
+	meta = frappe.get_meta("Supplier")
+	query_filters = []
+	include_disabled = False
+	if isinstance(filters, dict):
+		filters_copy = dict(filters)
+		if filters_copy.pop("include_disabled", 0) == 1:
+			include_disabled = True
+		for key, value in filters_copy.items():
+			if isinstance(value, list | tuple) and len(value) >= 2:
+				query_filters.append(["Supplier", key, value[0], value[1]])
+			else:
+				query_filters.append(["Supplier", key, "=", value])
+	elif isinstance(filters, list | tuple):
+		query_filters = list(filters)
+
+	has_disabled_filter = any(
+		isinstance(item, list | tuple) and len(item) >= 3 and item[-3] == "disabled"
+		for item in query_filters
+	)
+	if not include_disabled and not has_disabled_filter and meta.has_field("disabled"):
+		query_filters.append(["Supplier", "disabled", "!=", 1])
+
+	text = (txt or "").strip()
+	or_filters = None
+	if text:
+		like = f"%{text}%"
+		or_filters = [["Supplier", "name", "like", like]]
+		for fieldname in ("supplier_name", "alias", "supplier_group"):
+			if meta.has_field(fieldname):
+				or_filters.append(["Supplier", fieldname, "like", like])
+		address_matches = get_suppliers_matching_address(text)
+		if address_matches:
+			or_filters.append(["Supplier", "name", "in", address_matches])
+
+	rows = frappe.get_list(
+		"Supplier",
+		filters=query_filters,
+		or_filters=or_filters,
+		fields=["name", "supplier_name"],
+		limit_start=start,
+		limit_page_length=page_len,
+		order_by="idx desc, modified desc, name asc",
+		ignore_user_permissions=ignore_user_permissions,
+		reference_doctype=reference_doctype,
+	)
+	details = get_supplier_search_details(rows)
+	if as_dict:
+		return [
+			{
+				"name": row["name"],
+				"supplier_name": row.get("supplier_name") or row["name"],
+				"city": (details.get(row["name"]) or {}).get("city", ""),
+				"gst_state": (details.get(row["name"]) or {}).get("gst_state", ""),
+			}
+			for row in rows
+		]
+
+	results = []
+	for row in rows:
+		name = row["name"]
+		supplier_name = row.get("supplier_name") or name
+		info = details.get(name) or {}
+		extras = [value for value in (info.get("city"), info.get("gst_state")) if value]
+		if meta.show_title_field_in_link or supplier_name != name:
+			results.append((name, supplier_name, *extras))
+		else:
+			results.append((name, *extras))
+	return results
 
 
 def get_link_option(row, label_field, description_fields):

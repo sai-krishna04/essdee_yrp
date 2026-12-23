@@ -1,5 +1,15 @@
 frappe.ui.form.on("YRP Stock Entry", {
+	setup(frm) {
+		apply_to_supplier_preference_query(frm);
+	},
+
+	purpose(frm) {
+		autofill_from_supplier_from_user_mapping(frm);
+	},
+
 	refresh(frm) {
+		apply_to_supplier_preference_query(frm);
+		autofill_from_supplier_from_user_mapping(frm);
 		exclude_stock_entry_cut_panel_movement_from_cancel_all(frm);
 		allow_positive_material_receipt_rates(frm);
 		// Base YRP mounts the generic stock editor. A new Stock Entry prepared
@@ -52,4 +62,27 @@ function exclude_stock_entry_cut_panel_movement_from_cancel_all(frm) {
 	const ignored = new Set(frm.ignore_doctypes_on_cancel_all || []);
 	ignored.add("SD YRP Cut Panel Movement");
 	frm.ignore_doctypes_on_cancel_all = [...ignored];
+}
+
+function apply_to_supplier_preference_query(frm) {
+	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.to_supplier) return;
+	frm.set_query("to_supplier", () => ({
+		filters: { name: ["in", allowed] },
+	}));
+}
+
+function autofill_from_supplier_from_user_mapping(frm) {
+	if (
+		!frm.is_new() ||
+		frm.doc.from_supplier ||
+		frm.doc.purpose === "Material Receipt" ||
+		frm.__essdee_from_supplier_autofilled
+	) {
+		return;
+	}
+	const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
+	if (!mapped) return;
+	frm.__essdee_from_supplier_autofilled = true;
+	frm.set_value("from_supplier", mapped);
 }

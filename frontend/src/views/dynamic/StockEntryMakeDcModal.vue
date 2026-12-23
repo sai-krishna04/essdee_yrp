@@ -43,6 +43,7 @@
 					<LinkField
 						v-model="form.toLocation"
 						doctype="Supplier"
+						apply-supplier-preference
 						:filters="{ disabled: 0 }"
 						placeholder="Search To Location…"
 						force-selection
@@ -82,6 +83,7 @@ import Dialog from "primevue/dialog"
 import Message from "primevue/message"
 import LinkField from "../../components/common/LinkField.vue"
 import { callMethod } from "../../api/frappe.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -108,7 +110,7 @@ watch(
 	(open) => {
 		if (!open) return
 		form.workOrder = ""
-		form.fromLocation = props.fromLocation || ""
+		form.fromLocation = props.fromLocation || getDefaultFromSupplier()
 		form.toLocation = props.toLocation || ""
 		errorMessage.value = ""
 	},

@@ -232,8 +232,18 @@ function confirm_lots(frm) {
 }
 
 function create_purchase_order(frm) {
+	const preferredSuppliers = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
 	frappe.prompt([
-		{ label: __("Delivery Location"), fieldname: "delivery_location", fieldtype: "Link", options: "Supplier", reqd: 1 },
+		{
+			label: __("Delivery Location"),
+			fieldname: "delivery_location",
+			fieldtype: "Link",
+			options: "Supplier",
+			reqd: 1,
+			...(Array.isArray(preferredSuppliers) && preferredSuppliers.length
+				? { get_query: () => ({ filters: { name: ["in", preferredSuppliers] } }) }
+				: {}),
+		},
 		{ label: __("Delivery Date"), fieldname: "delivery_date", fieldtype: "Date", reqd: 1 },
 	], (values) => {
 		frappe.call({

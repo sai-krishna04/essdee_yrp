@@ -56,6 +56,7 @@ import { prepareStockUpdateRow, refreshStockUpdateGroupRates } from "../../utils
 import { buildStockHeaderFields, createSupplierAutofill, createWarehouseCheck } from "./stockHeaderFields.js"
 import { createStockEntryAutofill } from "./stockEntryAutofill.js"
 import { withNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -111,6 +112,10 @@ function updateField(fieldname, value) {
 	supplierAutofill.supplierChanged(props.operation, fieldname)
 	stockEntryAutofill.locationChanged(props.operation, fieldname)
 	if (fieldname === "purpose" && value === "Material Receipt") form.from_warehouse = ""
+	if (!currentName.value && props.operation === "stock_entry" && fieldname === "purpose" && value && value !== "Material Receipt" && !form.from_supplier) {
+		const mapped = getDefaultFromSupplier()
+		if (mapped) updateField("from_supplier", mapped)
+	}
 	if (fieldname === "warehouse") refreshStockUpdateRates()
 }
 
@@ -144,7 +149,11 @@ async function load(reload = false) {
 
 /** Fills the list's filter values into empty header fields, with the autofill a field change runs. */
 async function applyNewDefaults() {
-	const known = Object.fromEntries(Object.entries(props.newDefaults || {}).filter(([fieldname]) => fieldname in form))
+	const defaultFrom = props.operation === "stock_entry" && form.purpose !== "Material Receipt" ? getDefaultFromSupplier() : ""
+	const known = {
+		...(defaultFrom ? { from_supplier: defaultFrom } : {}),
+		...Object.fromEntries(Object.entries(props.newDefaults || {}).filter(([fieldname]) => fieldname in form)),
+	}
 	const next = withNewDocumentDefaults(form, known)
 	for (const fieldname of Object.keys(known)) if (next[fieldname] !== form[fieldname]) updateField(fieldname, next[fieldname])
 	await Promise.all([warehouseCheck.settled(), supplierAutofill.settled(), stockEntryAutofill.settled()])

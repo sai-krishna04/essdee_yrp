@@ -24,6 +24,7 @@ import { FilterService } from "@primevue/core/api"
 import { computed, onBeforeUnmount, ref } from "vue"
 
 import { searchLink } from "../../api/frappe.js"
+import { applySupplierPreferenceFilters } from "../../utils/supplierPreference.js"
 import MultiSelectField from "./MultiSelectField.vue"
 
 /** Checkbox multi-select over a Link doctype, searched server-side with two-line options. */
@@ -79,7 +80,12 @@ async function search(text = "") {
 	searching.value = true
 	try {
 		const allowVariants = props.allowVariants || /variant/i.test(props.label)
-		const rows = await searchLink(props.doctype, text, props.filters, props.pageLength, true, { allowVariants })
+		const filters = applySupplierPreferenceFilters(props.filters, {
+			doctype: props.doctype,
+			label: props.label,
+			placeholder: props.placeholder,
+		})
+		const rows = await searchLink(props.doctype, text, filters, props.pageLength, true, { allowVariants })
 		if (request !== sequence) return
 		suggestions.value = (rows || []).map((row) => ({
 			value: row.name,

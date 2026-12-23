@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 import frappe
 from frappe.tests import UnitTestCase
 
-from essdee_yrp.api.link_search import get_link_option, link_search, linked_document_search
+from essdee_yrp.api.link_search import get_link_option, link_search, linked_document_search, supplier_query
 
 
 class TestLinkSearch(UnitTestCase):
@@ -201,3 +201,79 @@ class TestLinkSearch(UnitTestCase):
 			):
 				link_search("Item", filters=filters, allow_variants=allow_variants)
 			self.assertEqual(get_list.call_args.kwargs["filters"], expected)
+
+	def test_supplier_search_shows_supplier_name_with_city_and_gst_state_as_description(self):
+		meta = frappe._dict(name="Supplier", title_field="supplier_name", search_fields="supplier_group, alias")
+		meta.has_field = lambda fieldname: fieldname in {"supplier_name", "supplier_group", "alias"}
+		rows = [
+			{"name": "SUP-1", "supplier_name": "Sri Murugan Knits"},
+			{"name": "Compact Unit", "supplier_name": "Compact Unit"},
+			{"name": "State Only Unit", "supplier_name": "State Only Unit"},
+			{"name": "No Details Unit", "supplier_name": "No Details Unit"},
+		]
+		with (
+			patch("essdee_yrp.api.link_search.frappe.get_meta", return_value=meta),
+			patch("essdee_yrp.api.link_search.get_suppliers_matching_address", return_value=["SUP-1"]),
+			patch("essdee_yrp.api.link_search.frappe.get_list", side_effect=[rows, []]) as get_list,
+			patch(
+				"essdee_yrp.api.link_search.get_supplier_search_details",
+				return_value={
+					"SUP-1": {"city": "Erode", "gst_state": "Tamil Nadu"},
+					"Compact Unit": {"city": "Tiruppur", "gst_state": ""},
+					"State Only Unit": {"city": "", "gst_state": "Karnataka"},
+					"No Details Unit": {"city": "", "gst_state": ""},
+				},
+			),
+		):
+			options = link_search("Supplier", "tamil", match_visible_only=True)
+
+		self.assertEqual(
+			options,
+			[
+				{"name": "SUP-1", "label": "Sri Murugan Knits", "description": "Erode, Tamil Nadu"},
+				{"name": "Compact Unit", "label": "Compact Unit", "description": "Tiruppur"},
+				{"name": "State Only Unit", "label": "State Only Unit", "description": "Karnataka"},
+				{"name": "No Details Unit", "label": "No Details Unit"},
+			],
+		)
+		self.assertIn(["name", "in", ["SUP-1"]], get_list.call_args_list[0].kwargs["or_filters"])
+
+	def test_supplier_query_returns_city_and_gst_state_for_desk_dropdown(self):
+		meta = frappe._dict(
+			name="Supplier",
+			title_field="supplier_name",
+			show_title_field_in_link=0,
+			search_fields="supplier_group, alias",
+		)
+		meta.has_field = lambda fieldname: fieldname in {"supplier_name", "supplier_group", "alias", "disabled"}
+		rows = [
+			{"name": "Compact Unit", "supplier_name": "Compact Unit"},
+			{"name": "SUP-1", "supplier_name": "Sri Murugan Knits"},
+			{"name": "No Details Unit", "supplier_name": "No Details Unit"},
+		]
+		with (
+			patch("essdee_yrp.api.link_search.frappe.db.exists", return_value="Supplier"),
+			patch("essdee_yrp.api.link_search.frappe.get_meta", return_value=meta),
+			patch("essdee_yrp.api.link_search.get_suppliers_matching_address", return_value=["Compact Unit"]),
+			patch("essdee_yrp.api.link_search.frappe.get_list", return_value=rows) as get_list,
+			patch(
+				"essdee_yrp.api.link_search.get_supplier_search_details",
+				return_value={
+					"Compact Unit": {"city": "Tiruppur", "gst_state": "Tamil Nadu"},
+					"SUP-1": {"city": "Erode", "gst_state": "Tamil Nadu"},
+					"No Details Unit": {"city": "", "gst_state": ""},
+				},
+			),
+		):
+			results = supplier_query("Supplier", "tamil", "name", 0, 10, {"name": ["in", ["Compact Unit", "SUP-1"]]})
+
+		self.assertEqual(
+			results,
+			[
+				("Compact Unit", "Tiruppur", "Tamil Nadu"),
+				("SUP-1", "Sri Murugan Knits", "Erode", "Tamil Nadu"),
+				("No Details Unit",),
+			],
+		)
+		self.assertIn(["Supplier", "disabled", "!=", 1], get_list.call_args.kwargs["filters"])
+		self.assertIn(["Supplier", "name", "in", ["Compact Unit", "SUP-1"]], get_list.call_args.kwargs["filters"])

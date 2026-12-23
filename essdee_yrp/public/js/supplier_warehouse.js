@@ -14,7 +14,20 @@ essdee_yrp.dispatch_location_fields = function (get_dialog, defaults = {}) {
 			label: __("{0} Supplier", [label]),
 			options: "Supplier",
 			reqd: 1,
-			default: defaults[`${side}_supplier`],
+			default:
+				side === "from"
+					? defaults.from_supplier || frappe.boot?.essdee_yrp_user_suppliers?.[0] || ""
+					: defaults[`${side}_supplier`],
+			...(side === "to"
+				? {
+						get_query: () => {
+							const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+							return Array.isArray(allowed) && allowed.length
+								? { filters: { name: ["in", allowed] } }
+								: {};
+						},
+					}
+				: {}),
 			onchange: () => essdee_yrp.set_dispatch_supplier(get_dialog(), side),
 		},
 		{

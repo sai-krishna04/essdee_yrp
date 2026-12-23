@@ -121,6 +121,7 @@ import { getWorkOrderEditor, getWorkOrderItemSchema, getWorkOrderSelectionContex
 import { getDoc, searchLinkedDocument } from "../../api/frappe.js"
 import { forgetAutofill } from "../../composables/useSingleOptionAutofill.js"
 import { defaultOption } from "../../utils/supplierDefaults.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 import DateField from "../../components/common/DateField.vue"
 import LinkField from "../../components/common/LinkField.vue"
 import DocumentConfirmationDialog from "../../components/documents/DocumentConfirmationDialog.vue"
@@ -277,7 +278,8 @@ async function applyNewDefaults() {
 	Object.assign(form, withNewDocumentDefaults(form, plain))
 	for (const [fieldname, value] of Object.entries({ process_name, lot })) if (isEmpty(fieldname, value)) await applySourceChange(fieldname, value)
 	if (isEmpty("item", item) && (selectionContext.value.options || []).some((row) => row.item === item)) applyItemChange(item)
-	for (const [fieldname, value] of Object.entries({ supplier, delivery_location })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
+	const defaultSupplier = supplier || getDefaultFromSupplier()
+	for (const [fieldname, value] of Object.entries({ supplier: defaultSupplier, delivery_location })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
 }
 function markDirty() { if (!loading.value) dirty.value = true }
 function changePlannedEndDate(value) { applyPlannedEndDate(form, value); markDirty() }

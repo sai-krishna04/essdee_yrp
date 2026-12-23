@@ -1,5 +1,6 @@
 frappe.ui.form.on("YRP Goods Received Note", {
 	setup(frm) {
+		apply_delivery_location_supplier_preference(frm);
 		frm.get_grn_source_defaults = () => {
 			if (!frm.doc.additional_grn || frm.doc.is_return || frm.doc.against !== "YRP Work Order") return null;
 			return {
@@ -25,6 +26,7 @@ frappe.ui.form.on("YRP Goods Received Note", {
 		}
 	},
 	refresh(frm) {
+		apply_delivery_location_supplier_preference(frm);
 		exclude_grn_cut_panel_movement_from_cancel_all(frm);
 		configure_bundle_return(frm);
 		configure_calculate_button(frm);
@@ -484,4 +486,12 @@ function configure_bundle_return(frm) {
 		if (frm.doc.lot) filters.lot = frm.doc.lot;
 		return { filters };
 	});
+}
+
+function apply_delivery_location_supplier_preference(frm) {
+	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.delivery_location) return;
+	frm.set_query("delivery_location", () => ({
+		filters: { name: ["in", allowed] },
+	}));
 }

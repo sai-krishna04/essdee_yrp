@@ -124,6 +124,7 @@ import DocumentSaveState from "../../components/documents/DocumentSaveState.vue"
 import DocumentStatusBadge from "../../components/documents/DocumentStatusBadge.vue"
 import InlinePageNavigation from "../../components/navigation/InlinePageNavigation.vue"
 import { openPrintUrl } from "../../utils/printUrl.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 import WorkOrderActionPanel from "../fabric-store/WorkOrderActionPanel.vue"
 import { applyPlannedEndDate } from "../fabric-store/workOrderDates.js"
 import BulkAddLotDialog from "./BulkAddLotDialog.vue"
@@ -196,7 +197,18 @@ const calculationAdapter = {
 
 async function load() {
 	loading.value = true; loadError.value = ""; precheck.value = false
-	try { apply(await getBulkWorkOrderEditor(name.value)) }
+	try {
+		apply(await getBulkWorkOrderEditor(name.value))
+		if (!name.value && !form.supplier) {
+			const mapped = getDefaultFromSupplier()
+			if (mapped) {
+				form.supplier = mapped
+				const defaults = await getBulkLocationDefaults(mapped).catch(() => null)
+				if (form.supplier === mapped && !form.supplier_address && defaults?.address) form.supplier_address = defaults.address
+			}
+		}
+		dirty.value = false
+	}
 	catch (reason) { loadError.value = reason?.message || "Unable to load the Bulk Work Order." }
 	finally { loading.value = false }
 }

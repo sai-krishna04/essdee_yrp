@@ -1,5 +1,6 @@
 frappe.ui.form.on("YRP Work Order", {
 	setup(frm) {
+		apply_work_order_delivery_location_preference(frm);
 		frm.set_df_property("production_detail", "read_only", 1);
 		frm.set_query("item", () => {
 			const items = frm._work_order_item_options || [];
@@ -11,6 +12,8 @@ frappe.ui.form.on("YRP Work Order", {
 		});
 	},
 	refresh(frm) {
+		apply_work_order_delivery_location_preference(frm);
+		autofill_work_order_supplier_from_user_mapping(frm);
 		frm._previous_planned_end_date = frm.doc.planned_end_date || "";
 		frm._work_order_process_is_cloth = null;
 		update_calculate_button(frm);
@@ -844,4 +847,20 @@ function sync_expected_delivery_date(frm) {
 	if (!expected || expected === previous) {
 		frm.set_value("expected_delivery_date", frm.doc.planned_end_date || "");
 	}
+}
+
+function apply_work_order_delivery_location_preference(frm) {
+	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.delivery_location) return;
+	frm.set_query("delivery_location", () => ({
+		filters: { name: ["in", allowed] },
+	}));
+}
+
+function autofill_work_order_supplier_from_user_mapping(frm) {
+	if (!frm.is_new() || frm.doc.supplier || frm.__essdee_supplier_autofilled) return;
+	const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
+	if (!mapped) return;
+	frm.__essdee_supplier_autofilled = true;
+	frm.set_value("supplier", mapped);
 }

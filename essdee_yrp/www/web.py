@@ -167,7 +167,27 @@ def get_boot():
 		# Per-user UI config is resolved by Essdee and injected synchronously.
 		# On failure, the SPA uses its compiled-in workspace defaults.
 		"ui_config": _safe_ui_config(),
+		"essdee_yrp_supplier_preferences": _safe_supplier_preferences(),
+		"essdee_yrp_user_suppliers": _safe_user_suppliers(),
 	}
+
+
+def _safe_supplier_preferences():
+	try:
+		from essdee_yrp.supplier_preference import safe_user_preferences
+
+		return safe_user_preferences()
+	except Exception:
+		return {}
+
+
+def _safe_user_suppliers():
+	try:
+		from essdee_yrp.supplier_preference import safe_user_mapped_suppliers
+
+		return safe_user_mapped_suppliers()
+	except Exception:
+		return []
 
 
 def _safe_ui_config():
