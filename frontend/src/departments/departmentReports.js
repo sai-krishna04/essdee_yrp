@@ -10,6 +10,8 @@ export const CUTTING_REPORTS = [
 	{ value: "multi-ccr", label: "Multi CCR", icon: "pi pi-chart-scatter" },
 	{ value: "cutting-detail", label: "Cutting Detail", icon: "pi pi-chart-bar" },
 	{ value: "stock-balance", label: "Stock Balance", icon: "pi pi-warehouse" },
+	{ value: "process-pending", label: "Process Pending", icon: "pi pi-clock" },
+	{ value: "cutter-salary", label: "Cutter Salary", icon: "pi pi-wallet" },
 ]
 
 /** Cutting permissions are a `{ "report-value": true }` map. */

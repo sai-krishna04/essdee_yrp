@@ -27,7 +27,9 @@ import DepartmentPage from "../components/DepartmentPage.vue"
 import WorkspaceLoadError from "../components/common/WorkspaceLoadError.vue"
 import DeskBackedReport from "../components/reports/DeskBackedReport.vue"
 import ReportWorkspace from "../components/reports/ReportWorkspace.vue"
-import StockBalanceReport from "../components/reports/StockBalanceReport.vue"
+import SimpleCutterSalaryReport from "./cutting/simple/SimpleCutterSalaryReport.vue"
+import SimpleProcessPendingReport from "./cutting/simple/SimpleProcessPendingReport.vue"
+import SimpleStockBalanceReport from "./cutting/simple/SimpleStockBalanceReport.vue"
 import CuttingDetailReport from "./cutting/reports/CuttingDetailReport.vue"
 import DailyCutSheetReport from "./cutting/reports/DailyCutSheetReport.vue"
 import DailyProductionReport from "./cutting/reports/DailyProductionReport.vue"
@@ -42,7 +44,9 @@ const COMPONENTS = {
 	"daily-cut-sheet": DailyCutSheetReport,
 	"multi-ccr": MultiCCRReport,
 	"cutting-detail": CuttingDetailReport,
-	"stock-balance": StockBalanceReport,
+	"stock-balance": SimpleStockBalanceReport,
+	"process-pending": SimpleProcessPendingReport,
+	"cutter-salary": SimpleCutterSalaryReport,
 }
 const visibleTabs = computed(() => cuttingReportTabs(reportPermissions.value).map((tab) => ({ ...tab, component: COMPONENTS[tab.value] || DeskBackedReport })))
 
