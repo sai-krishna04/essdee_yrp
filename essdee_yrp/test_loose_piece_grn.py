@@ -201,3 +201,7 @@ class TestLoosePieceGrn(UnitTestCase):
 		self.assertEqual(set_calls[-1][0], "YRP Goods Received Note")
 		self.assertEqual(set_calls[-1][2]["transfer_complete"], 1)
 		self.assertEqual(set_calls[-1][2]["ste_transferred"], 13.0)
+
+	def test_unpack_empty_loose_piece_groups_clears_rows(self):
+		doc = frappe._dict(against="YRP Work Order", against_id="WO-1", lot="LOT-1")
+		self.assertEqual(unpack_loose_piece_groups([], doc), [])

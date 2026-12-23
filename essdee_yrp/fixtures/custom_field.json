@@ -17045,6 +17045,7 @@
   "label": "Loose Piece Items",
   "module": "Essdee YRP",
   "name": "YRP Goods Received Note-sd_loose_piece_items",
+  "no_copy": 1,
   "options": "SD YRP GRN Loose Piece Item"
  },
  {

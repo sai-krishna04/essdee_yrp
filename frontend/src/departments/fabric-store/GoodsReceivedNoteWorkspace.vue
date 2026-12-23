@@ -878,7 +878,7 @@ async function save(submit) {
 				...clone(form),
 				item_details: clone(itemGroups.value),
 				correction_item_details: clone(correctionGroups.value),
-				...(loosePieceOpen.value || loosePieceGroups.value.length ? { loose_piece_items: clone(loosePieceGroups.value) } : {}),
+				loose_piece_items: clone(loosePieceGroups.value),
 				sd_fg_stock_entry_payload: fgStockPayload.value ? clone(fgStockPayload.value) : null,
 			}
 		const saved = await saveGoodsReceivedNote(values, {

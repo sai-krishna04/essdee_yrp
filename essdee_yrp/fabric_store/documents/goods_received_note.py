@@ -60,7 +60,6 @@ from essdee_yrp.grn_fg_stock import (
 from essdee_yrp.identical_receivables import merge_grn_receivable_rows
 from essdee_yrp.item_matrix import get_duplicate_row_message
 from essdee_yrp.loose_piece_grn import (
-	LOOSE_PIECE_FIELDS,
 	LOOSE_PIECE_TABLE,
 	can_use_loose_piece_grn,
 	get_loose_piece_editor,
@@ -538,18 +537,21 @@ def get_goods_received_note_workspace(name: str | None = None, source=None) -> d
 				)
 			item_matrix, correction_matrix = _onload_matrices(original)
 			doc = frappe.new_doc("YRP Goods Received Note")
-			doc.update({fieldname: original.get(fieldname) for fieldname in GOODS_RECEIVED_NOTE_FIELDS})
+			doc.update(
+				{
+					fieldname: original.get(fieldname)
+					for fieldname in GOODS_RECEIVED_NOTE_FIELDS
+					if fieldname not in {FG_STOCK_LINK_FIELD, FG_STOCK_PAYLOAD_FIELD}
+				}
+			)
 			doc.against = original.get("against")
 			doc.against_id = original.get("against_id")
 			doc.delivery_challan = original.get("delivery_challan")
 			if has_loose_piece_table(doc):
-				doc.set(
-					LOOSE_PIECE_TABLE,
-					[
-						{field: row.get(field) for field in LOOSE_PIECE_FIELDS}
-						for row in (original.get(LOOSE_PIECE_TABLE) or [])
-					],
-				)
+				doc.set(LOOSE_PIECE_TABLE, [])
+			if has_fg_stock_fields(doc):
+				doc.set(FG_STOCK_LINK_FIELD, None)
+				doc.set(FG_STOCK_PAYLOAD_FIELD, None)
 			defaults = {
 				"item_details": item_matrix,
 				"correction_item_details": correction_matrix,
