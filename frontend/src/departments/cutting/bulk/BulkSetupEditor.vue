@@ -18,7 +18,7 @@
 					<LinkField v-model="form.from_location" label="Stock Location *" doctype="Supplier" :disabled="busy || setupLocked" show-clear />
 					<DateField v-model="form.posting_date" label="Posting Date" required :disabled="busy || setupLocked" />
 					<LinkField v-model="form.cutting_spreader" label="Cutting Spreader *" doctype="SD YRP Cutting Spreader" :disabled="busy || setupLocked" show-clear />
-					<LinkField v-model="form.cutter" label="Cutter *" doctype="SD YRP Cutter" :disabled="busy || setupLocked" show-clear />
+					<LinkField v-model="form.cutter" label="Cutter *" doctype="SD YRP Cutter" :filters="cutterFilters" :disabled="busy || setupLocked" show-clear />
 				</div>
 			</section>
 
@@ -59,6 +59,7 @@ import InlinePageNavigation from "../../../components/navigation/InlinePageNavig
 import { vEntryTable } from "../../../components/common/childGrid/entryTable.js"
 import { useRowSelection } from "../../../components/common/childGrid/rowSelection.js"
 import { takeNewDocumentDefaults, withNewDocumentDefaults } from "../../../utils/newDocumentDefaults.js"
+import { getDefaultFromSupplier } from "../../../utils/supplierPreference.js"
 
 const props = defineProps({ name: { type: String, default: "" }, initialPayload: { type: Object, default: null } })
 const emit = defineEmits(["saved", "cancel", "loaded"])
@@ -86,6 +87,7 @@ const canSave = computed(() => {
 	const permitted = props.name ? permissions.can_write : permissions.can_create
 	return Boolean(permitted && form.main_lot && form.from_location && form.posting_date && form.cutting_spreader && form.cutter && form.lot_details.length && form.lot_details.every((row) => row.lot && row.cutting_plan && row.cutting_marker))
 })
+const cutterFilters = computed(() => (form.from_location ? { supplier: form.from_location } : {}))
 
 function clone(value) { return JSON.parse(JSON.stringify(value ?? null)) }
 function rowKey(row) { return row.name || `new-row-${++rowSequence}` }
@@ -103,7 +105,13 @@ async function load() {
 	loading.value = true; error.value = ""
 	try {
 		const payload = props.initialPayload || await getBulkLaySheetsEditor(props.name)
-		const defaults = props.name ? {} : Object.fromEntries(HEADER_FIELDS.filter((key) => key in filterDefaults).map((key) => [key, filterDefaults[key]]))
+		const defaultFrom = props.name ? "" : getDefaultFromSupplier()
+		const defaults = props.name
+			? {}
+			: {
+				...(defaultFrom ? { from_location: defaultFrom } : {}),
+				...Object.fromEntries(HEADER_FIELDS.filter((key) => key in filterDefaults).map((key) => [key, filterDefaults[key]])),
+			}
 		applyPayload({ ...payload, record: withNewDocumentDefaults(payload?.record, defaults) })
 	}
 	catch (reason) { error.value = reason?.message || "Unable to load Bulk LaySheets setup." }

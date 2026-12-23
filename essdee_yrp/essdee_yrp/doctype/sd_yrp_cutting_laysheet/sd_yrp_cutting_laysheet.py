@@ -2864,7 +2864,7 @@ def _allocate_cutting_input(input_qty, accessory_qty, accessory_outputs, panel_o
 
 
 @frappe.whitelist()
-def create_grn_entry(doc_name):
+def create_grn_entry(doc_name, actual_date=None):
 	cls_doc = frappe.get_doc("SD YRP Cutting LaySheet", doc_name)
 	cls_doc.check_permission("write")
 	_lock_cutting_laysheet(doc_name)
@@ -2939,6 +2939,8 @@ def create_grn_entry(doc_name):
 	for dimension in ("lot", "received_type"):
 		if defaults.get(dimension) and grn.meta.get_field(dimension):
 			grn.set(dimension, defaults[dimension])
+	if actual_date and grn.meta.get_field("actual_date"):
+		grn.actual_date = getdate(actual_date)
 	grn.set("items", receipt_rows)
 
 	grn.flags.from_cls = True
