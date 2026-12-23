@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, createdLotDetail, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, toPieces } from "../src/departments/cutting/simple/simpleCutting.js"
+import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, canSaveSimpleDc, canSaveSimpleGrn, closePayload, closeRowResult, closeRows, createdLotDetail, extractReportLots, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, reduceStockPreview, resolveReportWarehouse, toPieces, toggleLotSelection, workOrderRowActions } from "../src/departments/cutting/simple/simpleCutting.js"
 
 const PANELS = [{ panel: "Front", quantity: 1, is_major: 1 }, { panel: "Back", quantity: 1, is_major: 0 }, { panel: "Sleeve", quantity: 2, is_major: 0 }]
 
@@ -138,4 +138,309 @@ test("opening from a Simple Cutting list hands the page back and prev/next throu
 	await openFromList(router, route, { doctype: "YRP Work Order", filters: [["lot", "=", "LOT-7"]], orderBy: "creation desc, name desc", names: ["WO-2", "WO-1"], name: "WO-1", routeName: "cutting-work-order", paramName: "workOrderId", backPath: "/cutting/simple-lots/LOT-7?tab=work-orders" })
 	assert.deepEqual(pushed[0].params, { workOrderId: "WO-1" })
 	assert.equal(pushed[0].name, "cutting-work-order")
+})
+
+test("Close Cutting asks for remaining stock and derives used, written off and back to pending", async () => {
+	const [row] = closeRows([{ deliverable_row: "d1", item_variant: "Fabric-Black-34", delivered: 20, used_in_entries: 3, balance_at_unit: 17 }])
+	assert.equal(row.remaining, 0)
+	assert.deepEqual(closeRowResult(row), { used: 20, writtenOff: 17, backToPending: 0, invalid: false })
+	row.remaining = 5
+	assert.deepEqual(closeRowResult(row), { used: 15, writtenOff: 12, backToPending: 5, invalid: false })
+	assert.deepEqual(closePayload([row]), [{ deliverable_row: "d1", remaining: 5 }])
+	// After 5 kg was transferred out, balance_at_unit is 12; keeping 2 kg remaining means 10 written off, 13 used, 7 back to pending.
+	assert.deepEqual(closeRowResult({ delivered: 20, used_in_entries: 3, balance_at_unit: 12, remaining: 2 }), { used: 13, writtenOff: 10, backToPending: 7, invalid: false })
+	assert.equal(closeRowResult({ ...row, remaining: 17 }).invalid, false)
+	assert.equal(closeRowResult({ ...row, remaining: 18 }).invalid, true)
+	assert.equal(closeRowResult({ ...row, remaining: -1 }).invalid, true)
+	const { readFileSync } = await import("node:fs")
+	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleCloseDialog.vue", import.meta.url), "utf8")
+	assert.match(dialog, /<th class="erp-number">Remaining stock<\/th>/)
+	assert.match(dialog, /v-model="row\.remaining"/)
+})
+
+test("Simple Cutting owns dedicated Work Order, Delivery Challan and GRN components and routes", async () => {
+	const { readFileSync } = await import("node:fs")
+	const { webDocumentPath } = await import("../src/router/webDocumentRoutes.js")
+	const router = readFileSync(new URL("../src/router/index.js", import.meta.url), "utf8")
+	assert.match(router, /path: "\/cutting\/work-orders\/:workOrderId", name: "cutting-work-order", component: SimpleWorkOrder/)
+	assert.match(router, /path: "\/cutting\/delivery-challans\/:deliveryChallanId", name: "cutting-delivery-challan", component: SimpleDeliveryChallan/)
+	assert.match(router, /path: "\/cutting\/goods-received-notes\/:goodsReceivedNoteId", name: "cutting-goods-received-note", component: SimpleGoodsReceivedNote/)
+	const wo = readFileSync(new URL("../src/departments/cutting/simple/SimpleWorkOrder.vue", import.meta.url), "utf8")
+	const dc = readFileSync(new URL("../src/departments/cutting/simple/SimpleDeliveryChallan.vue", import.meta.url), "utf8")
+	const grn = readFileSync(new URL("../src/departments/cutting/simple/SimpleGoodsReceivedNote.vue", import.meta.url), "utf8")
+	const rel = readFileSync(new URL("../src/departments/cutting/simple/SimpleRelatedDocumentDialog.vue", import.meta.url), "utf8")
+	assert.match(wo, /SimpleRelatedDocumentDialog/)
+	assert.match(dc, /SimpleDeliveryChallanWorkspace/)
+	assert.match(grn, /SimpleGoodsReceivedNoteWorkspace/)
+	assert.match(rel, /SimpleDeliveryChallan\.vue/)
+	assert.match(rel, /SimpleGoodsReceivedNote\.vue/)
+	assert.equal(webDocumentPath("YRP Work Order", "WO-1", "/web/cutting/simple-lots/LOT-1"), "/web/cutting/work-orders/WO-1")
+	assert.equal(webDocumentPath("YRP Delivery Challan", "DC-1", "/web/cutting/work-orders/WO-1"), "/web/cutting/delivery-challans/DC-1")
+	assert.equal(webDocumentPath("YRP Goods Received Note", "GRN-1", "/web/cutting/work-orders/WO-1"), "/web/cutting/goods-received-notes/GRN-1")
+	assert.equal(webDocumentPath("YRP Work Order", "WO-1", "/web/cutting"), "/web/fabric-store/work-orders/WO-1")
+})
+
+test("Simple Stock Balance extracts lots, resolves warehouse, toggles lot selection and previews reduction", async () => {
+	const reportRows = [
+		{ lot: "LOT-2", warehouse: "Unit A", item: "Fab-Black", bal_qty: 10 },
+		{ lot: "LOT-1", warehouse: "Unit A", item: "Fab-Black", bal_qty: 5 },
+		{ lot: "LOT-1", warehouse: "Unit A", item: "Fab-White", bal_qty: 3 },
+		{ lot: "", warehouse: "Unit A", is_total_row: true, bal_qty: 18 },
+	]
+	assert.deepEqual(extractReportLots(reportRows), ["LOT-1", "LOT-2"])
+	assert.equal(resolveReportWarehouse("", reportRows), "Unit A")
+	assert.equal(resolveReportWarehouse("Unit B", reportRows), "Unit B")
+	assert.equal(resolveReportWarehouse("", [...reportRows, { lot: "LOT-3", warehouse: "Unit B" }]), "")
+	assert.deepEqual(toggleLotSelection(["LOT-1"], "LOT-2"), ["LOT-1", "LOT-2"])
+	assert.deepEqual(toggleLotSelection(["LOT-1", "LOT-2"], "LOT-1"), ["LOT-2"])
+
+	const liveRows = [
+		{ lot: "LOT-1", item: "Fab-Black", uom: "Kg", qty: 5.5 },
+		{ lot: "LOT-2", item: "Fab-Black", uom: "Kg", qty: 10.25 },
+		{ lot: "LOT-1", item: "Fab-White", uom: "Kg", qty: 3 },
+	]
+	assert.deepEqual(reduceStockPreview(liveRows, "Fab-Black"), {
+		rows: [liveRows[0], liveRows[1]],
+		lots: ["LOT-1", "LOT-2"],
+		uom: "Kg",
+		totalQty: 15.75,
+	})
+	const { readFileSync } = await import("node:fs")
+	const cuttingReports = readFileSync(new URL("../src/departments/CuttingReports.vue", import.meta.url), "utf8")
+	const stockReport = readFileSync(new URL("../src/departments/cutting/simple/SimpleStockBalanceReport.vue", import.meta.url), "utf8")
+	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleReduceStockDialog.vue", import.meta.url), "utf8")
+	assert.match(cuttingReports, /SimpleStockBalanceReport/)
+	assert.match(stockReport, /label="Supplier Location"/)
+	assert.match(stockReport, /label="Reduce Stock"/)
+	assert.match(stockReport, /SimpleReduceStockDialog/)
+	assert.match(dialog, /reduceLotStock/)
+})
+
+test("Layout Builder catalogue exposes Simple Work Order, Simple DC, Simple GRN and Simple Report cards", async () => {
+	const { getCatalogueCard } = await import("../src/departments/cardCatalogue.js")
+	const expected = [
+		["cutting:simple-lots", "Simple Lot", "/cutting/simple-lots"],
+		["cutting:work-orders", "Simple Work Order", "/cutting/work-orders"],
+		["cutting:simple-delivery-challans", "Simple DC", "/cutting/delivery-challans"],
+		["cutting:simple-goods-received-notes", "Simple GRN", "/cutting/goods-received-notes"],
+		["cutting:simple-reports", "Simple Report", "/cutting/simple-reports"],
+	]
+	for (const [id, label, to] of expected) {
+		const entry = getCatalogueCard(id)
+		assert.ok(entry, id)
+		assert.equal(entry.card.label, label, id)
+		assert.equal(entry.card.to, to, id)
+	}
+})
+
+test("Create Work Order dialog previews available qty by fromLocation and explains WO vs DC quantities", async () => {
+	const { readFileSync } = await import("node:fs")
+	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleProcessWorkOrderDialog.vue", import.meta.url), "utf8")
+	assert.match(dialog, /getProcessPreview\(props\.lot, process \|\| undefined, undefined, values\.fromLocation \|\| undefined\)/)
+	assert.match(dialog, /watch\(\(\) => values\.fromLocation/)
+	assert.match(dialog, /full available quantity in/)
+	assert.match(dialog, /rows with 0 are omitted/)
+})
+
+test("Simple Lot Work Orders tab exposes Action -> Create DC and Create GRN popups matching Create Work Order style", async () => {
+	assert.deepEqual(workOrderRowActions({ docstatus: 1, open_status: "Open", is_process_cost_pending: 0 }), { canCreateDc: true, canCreateGrn: true })
+	assert.deepEqual(workOrderRowActions({ docstatus: 1, open_status: "Open", is_process_cost_pending: 1 }), { canCreateDc: true, canCreateGrn: false })
+	assert.deepEqual(workOrderRowActions({ docstatus: 1, open_status: "Close" }), { canCreateDc: false, canCreateGrn: false })
+	assert.deepEqual(workOrderRowActions({ docstatus: 0, open_status: "Open" }), { canCreateDc: false, canCreateGrn: false })
+	const grid = (...quantities) => [{ lines: [{ cells: Object.fromEntries(quantities.map((qty, index) => [index, { qty, required_qty: 10 }])) }] }]
+	assert.equal(canSaveSimpleDc("Unit A", "pieces", grid(5, 0)), true)
+	assert.equal(canSaveSimpleDc("", "pieces", grid(5)), false)
+	assert.equal(canSaveSimpleDc("Unit A", "pieces", grid(0), grid(0)), false)
+	assert.equal(canSaveSimpleDc("Unit A", "pieces", grid(0), grid(2)), true)
+	assert.equal(canSaveSimpleDc("Unit A", "pieces", grid(5, -1)), false)
+	assert.equal(canSaveSimpleGrn("Unit A", grid(3, 0)), true)
+	assert.equal(canSaveSimpleGrn("", grid(3)), false)
+	assert.equal(canSaveSimpleGrn("Unit A", grid(0)), false)
+	assert.equal(canSaveSimpleGrn("Unit A", grid(3), { requiresDeliveryChallan: true, deliveryChallan: "" }), false)
+	assert.equal(canSaveSimpleGrn("Unit A", grid(3), { requiresDeliveryChallan: true, deliveryChallan: "DC-1" }), true)
+	const { readFileSync } = await import("node:fs")
+	const tab = readFileSync(new URL("../src/departments/cutting/simple/SimpleLotWorkOrders.vue", import.meta.url), "utf8")
+	const dcDialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleWorkOrderDcDialog.vue", import.meta.url), "utf8")
+	const grnDialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleWorkOrderGrnDialog.vue", import.meta.url), "utf8")
+	assert.match(tab, /<th>Action<\/th>/)
+	assert.match(tab, /SimpleWorkOrderDcDialog/)
+	assert.match(tab, /SimpleWorkOrderGrnDialog/)
+	assert.match(dcDialog, /SimpleDeliverablesGrid/)
+	assert.doesNotMatch(dcDialog, /Expected Delivery Date|doctype="YRP Process"/)
+	assert.match(grnDialog, /SimpleDeliverablesGrid/)
+	assert.match(grnDialog, /Receivables for this GRN/)
+	assert.doesNotMatch(grnDialog, /Expected Delivery Date|doctype="YRP Process"/)
+})
+
+test("Simple workspaces support filtration, back navigation and prev/next list navigation", async () => {
+	const { readFileSync } = await import("node:fs")
+	const { filterSimpleLots, filterSimpleWorkOrders } = await import("../src/departments/cutting/simple/simpleCutting.js")
+
+	const lots = [
+		{ lot: "LOT-1", item: "Vest", work_orders: ["WO-1"], suppliers: ["Unit A"], last_entry_date: "2026-04-10", status: "Cutting" },
+		{ lot: "LOT-2", item: "Brief", work_orders: ["WO-2"], suppliers: ["Unit B"], last_entry_date: "2026-04-15", status: "Closed" },
+	]
+	assert.deepEqual(filterSimpleLots(lots, { status: "Cutting" }).map((r) => r.lot), ["LOT-1"])
+	assert.deepEqual(filterSimpleLots(lots, { unit: "Unit B" }).map((r) => r.lot), ["LOT-2"])
+	assert.deepEqual(filterSimpleLots(lots, { item: "Vest" }).map((r) => r.lot), ["LOT-1"])
+	assert.deepEqual(filterSimpleLots(lots, { fromDate: "2026-04-12" }).map((r) => r.lot), ["LOT-2"])
+	assert.deepEqual(filterSimpleLots(lots, { search: "wo-2" }).map((r) => r.lot), ["LOT-2"])
+
+	const workOrders = [
+		{ name: "WO-1", lot: "LOT-1", item: "Vest", process_name: "Cutting", supplier: "Unit A", supplier_name: "Unit A", posting_date: "2026-04-10", docstatus: 0, open_status: "Open" },
+		{ name: "WO-2", lot: "LOT-1", item: "Vest", process_name: "Stitching", supplier: "Unit B", supplier_name: "Stitch Co", posting_date: "2026-04-16", docstatus: 1, open_status: "Open" },
+	]
+	assert.deepEqual(filterSimpleWorkOrders(workOrders, { process: "Stitching" }).map((r) => r.name), ["WO-2"])
+	assert.deepEqual(filterSimpleWorkOrders(workOrders, { supplier: "Unit A" }).map((r) => r.name), ["WO-1"])
+	assert.deepEqual(filterSimpleWorkOrders(workOrders, { status: "Draft" }).map((r) => r.name), ["WO-1"])
+	assert.deepEqual(filterSimpleWorkOrders(workOrders, { fromDate: "2026-04-15" }).map((r) => r.name), ["WO-2"])
+	assert.deepEqual(filterSimpleWorkOrders(workOrders, { search: "stitch co" }).map((r) => r.name), ["WO-2"])
+
+	const woList = readFileSync(new URL("../src/departments/cutting/simple/SimpleWorkOrderList.vue", import.meta.url), "utf8")
+	const lotList = readFileSync(new URL("../src/departments/cutting/simple/SimpleLotList.vue", import.meta.url), "utf8")
+	const lotPage = readFileSync(new URL("../src/departments/cutting/simple/SimpleLotPage.vue", import.meta.url), "utf8")
+	const reports = readFileSync(new URL("../src/departments/cutting/simple/SimpleReports.vue", import.meta.url), "utf8")
+
+	assert.match(woList, /<InlinePageNavigation/)
+	assert.match(woList, /openFromList\(/)
+	assert.match(woList, /filterSimpleWorkOrders/)
+	assert.match(lotList, /<InlinePageNavigation/)
+	assert.match(lotList, /filterSimpleLots/)
+	assert.match(lotPage, /<InlinePageNavigation show-document-navigation/)
+	assert.match(reports, /<InlinePageNavigation/)
+})
+
+test("GRN workspaces expose Create Loose Piece GRN in the 3-dots menu with StockItemComposer under receivables", async () => {
+	const { readFileSync } = await import("node:fs")
+	for (const rel of [
+		"../src/departments/fabric-store/GoodsReceivedNoteWorkspace.vue",
+		"../src/departments/cutting/simple/SimpleGoodsReceivedNoteWorkspace.vue",
+	]) {
+		const source = readFileSync(new URL(rel, import.meta.url), "utf8")
+		assert.match(source, /create_loose_piece_grn/)
+		assert.match(source, /Create Loose Piece GRN/)
+		assert.match(source, /menuOnly:\s*true/)
+		assert.match(source, /<StockItemComposer/)
+		assert.match(source, /loose_piece_items/)
+		assert.match(source, /create_fg_stock/)
+		assert.match(source, /Create FG Stock/)
+		assert.match(source, /GrnFgStockDialog/)
+	}
+
+	const { buildFgStockDefaults, buildFgStockPayload, canSaveFgStock, extractGrnFgStockItems } = await import("../src/departments/fabric-store/grnFgStock.js")
+	const itemGroups = [{
+		items: [{
+			name: "Round Neck Tee",
+			default_uom: "Nos",
+			primary_attribute: "Size",
+			attributes: { Colour: "Red" },
+			dimensions: { lot: "LOT-1", received_type: "Accepted" },
+			values: { S: { qty: 10, rate: 50 }, M: { qty: 0, rate: 50 } },
+		}],
+	}]
+	const looseGroups = [{
+		items: [{
+			name: "Loose Piece Tee",
+			default_uom: "Nos",
+			primary_attribute: null,
+			attributes: {},
+			dimensions: { lot: "LOT-1", received_type: "Accepted" },
+			values: { default: { qty: 4, rate: 0 } },
+		}],
+	}]
+	const extracted = extractGrnFgStockItems(itemGroups, looseGroups, "LOT-1")
+	assert.equal(extracted.length, 2)
+	assert.equal(extracted[0].qty, 10)
+	assert.equal(extracted[1].qty, 4)
+	const defaults = buildFgStockDefaults({
+		form: { to_warehouse: "WH-FG", posting_date: "2026-12-22", posting_time: "12:00:00", supplier: "SUP-1", lot: "LOT-1" },
+		itemGroups,
+		loosePieceGroups: looseGroups,
+		user: "Operator",
+	})
+	assert.equal(canSaveFgStock(defaults), true)
+	assert.equal(canSaveFgStock({ ...defaults, warehouse: "" }), false)
+	const payload = buildFgStockPayload(defaults)
+	assert.equal(payload.items.length, 2)
+})
+
+test("Simple Cutting Work Order dialogs prefill Rate from recent matching Process Cost", async () => {
+	const { readFileSync } = await import("node:fs")
+	const addLot = readFileSync(new URL("../src/departments/cutting/simple/SimpleAddLotDialog.vue", import.meta.url), "utf8")
+	const processWo = readFileSync(new URL("../src/departments/cutting/simple/SimpleProcessWorkOrderDialog.vue", import.meta.url), "utf8")
+	const api = readFileSync(new URL("../src/api/simpleCutting.js", import.meta.url), "utf8")
+	assert.match(api, /getRecentProcessRate/)
+	assert.match(api, /add_lot\.get_recent_process_rate/)
+	assert.match(addLot, /getRecentProcessRate/)
+	assert.match(addLot, /loadRecentRate/)
+	assert.match(processWo, /getRecentProcessRate/)
+	assert.match(processWo, /loadRecentRate/)
+})
+
+test("Simple Cutting New Entry dialog asks for Processed Date and sends processed_date", async () => {
+	const { readFileSync } = await import("node:fs")
+	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleEntryDialog.vue", import.meta.url), "utf8")
+	assert.match(dialog, /label="Processed Date"/)
+	assert.match(dialog, /processed_date:\s*processedDate\.value/)
+})
+
+test("Process Pending Report is wired into Simple Report and Cutting Reports", async () => {
+	const { readFileSync } = await import("node:fs")
+	const report = readFileSync(new URL("../src/departments/cutting/simple/SimpleProcessPendingReport.vue", import.meta.url), "utf8")
+	const simpleReports = readFileSync(new URL("../src/departments/cutting/simple/SimpleReports.vue", import.meta.url), "utf8")
+	const cuttingReports = readFileSync(new URL("../src/departments/CuttingReports.vue", import.meta.url), "utf8")
+	const deptReports = readFileSync(new URL("../src/departments/departmentReports.js", import.meta.url), "utf8")
+	assert.match(report, /getLotProcessPendingReport/)
+	assert.match(report, /doctype="YRP Process"/)
+	assert.match(report, /doctype="Supplier"/)
+	assert.match(report, /Process Pipeline/)
+	assert.match(report, /Supplier &amp; Work Order Details/)
+	assert.match(simpleReports, /"process-pending":\s*SimpleProcessPendingReport/)
+	assert.match(cuttingReports, /"process-pending":\s*SimpleProcessPendingReport/)
+	assert.match(deptReports, /value:\s*"process-pending"/)
+})
+
+test("Cutter fields filter by cutting unit across Simple Entry, LaySheet and Bulk LaySheet dialogs", async () => {
+	const { readFileSync } = await import("node:fs")
+	const simpleEntry = readFileSync(new URL("../src/departments/cutting/simple/SimpleEntryDialog.vue", import.meta.url), "utf8")
+	const laysheet = readFileSync(new URL("../src/departments/cutting/CuttingLaySheetDialog.vue", import.meta.url), "utf8")
+	const bulk = readFileSync(new URL("../src/departments/cutting/bulk/BulkSetupEditor.vue", import.meta.url), "utf8")
+	assert.match(simpleEntry, /cutters_by_work_order/)
+	assert.match(simpleEntry, /availableCutters/)
+	assert.match(laysheet, /doctype="SD YRP Cutter" :filters="cutterFilters"/)
+	assert.match(bulk, /doctype="SD YRP Cutter" :filters="cutterFilters"/)
+})
+
+test("Cutter Salary Report has date range, per-employee tables, Excel download and tab wiring", async () => {
+	const { readFileSync } = await import("node:fs")
+	const report = readFileSync(new URL("../src/departments/cutting/simple/SimpleCutterSalaryReport.vue", import.meta.url), "utf8")
+	const simpleReports = readFileSync(new URL("../src/departments/cutting/simple/SimpleReports.vue", import.meta.url), "utf8")
+	const cuttingReports = readFileSync(new URL("../src/departments/CuttingReports.vue", import.meta.url), "utf8")
+	const deptReports = readFileSync(new URL("../src/departments/departmentReports.js", import.meta.url), "utf8")
+	assert.match(report, /getCutterSalaryReport/)
+	assert.match(report, /cutterSalaryExcelUrl/)
+	assert.match(report, /Download Excel/)
+	assert.match(report, /v-for="emp in report\.employees"/)
+	assert.match(report, /v-for="\(itemRow, idx\) in emp\.items \|\| \[\]"/)
+	assert.match(report, /<th>Cutter Name<\/th>/)
+	assert.match(report, /Total Amount<\/th>/)
+	assert.match(simpleReports, /"cutter-salary":\s*SimpleCutterSalaryReport/)
+	assert.match(cuttingReports, /"cutter-salary":\s*SimpleCutterSalaryReport/)
+	assert.match(deptReports, /value:\s*"cutter-salary"/)
+})
+
+test("Prev and Next document navigation works inside Work Orders, Lots, DCs and GRNs even without list state", async () => {
+	const { readFileSync } = await import("node:fs")
+	const composable = readFileSync(new URL("../src/composables/useDocumentListNavigation.js", import.meta.url), "utf8")
+	const inlineNav = readFileSync(new URL("../src/components/navigation/InlinePageNavigation.vue", import.meta.url), "utf8")
+	const fabricDoc = readFileSync(new URL("../src/departments/fabric-store/FabricDocumentWorkspace.vue", import.meta.url), "utf8")
+	const simpleLot = readFileSync(new URL("../src/departments/cutting/simple/SimpleLotPage.vue", import.meta.url), "utf8")
+	assert.match(composable, /essdee_yrp\.api\.document_navigation\.get_adjacent_documents/)
+	assert.match(composable, /workOrderId:\s*"YRP Work Order"/)
+	assert.match(composable, /deliveryChallanId:\s*"YRP Delivery Challan"/)
+	assert.match(composable, /goodsReceivedNoteId:\s*"YRP Goods Received Note"/)
+	assert.match(composable, /lot:\s*"SD YRP Lot"/)
+	assert.match(inlineNav, /doctype:\s*\{\s*type:\s*String/)
+	assert.match(fabricDoc, /:doctype="doctype"/)
+	assert.match(simpleLot, /doctype="SD YRP Lot" navigation-scope="simple_lots"/)
 })

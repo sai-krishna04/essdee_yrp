@@ -12,6 +12,7 @@
 				:show-document-navigation="Boolean(record.name)"
 				:current-name="record.name || ''"
 				:document-label="title"
+				:doctype="doctype"
 				:navigation-disabled="dirty || Boolean(acting)"
 			/>
 			<div class="fabric-document-workspace__heading">

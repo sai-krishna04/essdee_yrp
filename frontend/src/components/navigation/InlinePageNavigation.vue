@@ -29,6 +29,8 @@ const props = defineProps({
 	titleTarget: { type: String, default: "" },
 	currentName: { type: String, default: "" },
 	documentLabel: { type: String, default: "" },
+	doctype: { type: String, default: "" },
+	navigationScope: { type: String, default: "" },
 })
 
 const context = usePageNavigation()
@@ -50,6 +52,8 @@ const {
 } = useDocumentListNavigation({
 	currentName: toRef(props, "currentName"),
 	disabled: computed(() => props.navigationDisabled || !props.showDocumentNavigation),
+	doctype: toRef(props, "doctype"),
+	navigationScope: toRef(props, "navigationScope"),
 })
 const resolvedBackTo = computed(() => sourceFullPath.value || backTo.value)
 const documentLabel = resolvedDocumentLabel

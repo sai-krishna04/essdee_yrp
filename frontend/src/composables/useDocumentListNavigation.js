@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, toValue, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 
-import { getList } from "../api/frappe.js"
+import { callRead, getList } from "../api/frappe.js"
 import { parentGroupBy } from "../components/common/listItemFilters.js"
 import {
 	adjacentWindowStart,
@@ -11,13 +11,32 @@ import {
 	writeNavigationState,
 } from "../utils/listNavigation.js"
 
+const ROUTE_PARAM_DOCTYPES = {
+	workOrderId: "YRP Work Order",
+	deliveryChallanId: "YRP Delivery Challan",
+	goodsReceivedNoteId: "YRP Goods Received Note",
+	lot: "SD YRP Lot",
+	lotId: "SD YRP Lot",
+	purchaseOrderId: "Purchase Order",
+}
+
 function historyReference() {
 	if (typeof window === "undefined") return null
 	const value = window.history.state?.essdeeListNavigation
 	return value && typeof value === "object" ? { ...value } : null
 }
 
-export function useDocumentListNavigation({ currentName, disabled }) {
+function resolveRouteParamKey(params = {}, currentName = "") {
+	const entries = Object.entries(params || {})
+	const matched = entries.find(([, value]) => String(value || "") === String(currentName || ""))
+	if (matched) return matched[0]
+	for (const key of Object.keys(ROUTE_PARAM_DOCTYPES)) {
+		if (params?.[key]) return key
+	}
+	return entries.length === 1 ? entries[0][0] : ""
+}
+
+export function useDocumentListNavigation({ currentName, disabled, doctype = "", navigationScope = "" }) {
 	const route = useRoute()
 	const router = useRouter()
 	const previousName = ref(null)
@@ -31,6 +50,8 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 	const sourceFullPath = ref("")
 	let activeReference = null
 	let activeState = null
+	let directMode = false
+	let directParamKey = ""
 	let loadSequence = 0
 	let disposed = false
 
@@ -48,6 +69,8 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 		sourceFullPath.value = ""
 		activeReference = null
 		activeState = null
+		directMode = false
+		directParamKey = ""
 	}
 
 	function applyAdjacent(adjacent) {
@@ -70,6 +93,33 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 		return resolveAdjacentNames({ reference, rows })
 	}
 
+	async function loadDirect(sequence, name) {
+		const paramKey = resolveRouteParamKey(route.params, name)
+		const effectiveDoctype = String(toValue(doctype) || ROUTE_PARAM_DOCTYPES[paramKey] || "")
+		if (!effectiveDoctype || !paramKey || !route.name) return
+		const scope = String(toValue(navigationScope) || "")
+
+		hasContext.value = true
+		directMode = true
+		directParamKey = paramKey
+		loading.value = true
+		try {
+			const adjacent = await callRead("essdee_yrp.api.document_navigation.get_adjacent_documents", {
+				doctype: effectiveDoctype,
+				name,
+				...(scope ? { scope } : {}),
+			})
+			if (disposed || sequence !== loadSequence) return
+			previousName.value = adjacent?.previous_name || null
+			nextName.value = adjacent?.next_name || null
+		} catch (reason) {
+			if (disposed || sequence !== loadSequence) return
+			error.value = reason?.message || "Unable to load document navigation."
+		} finally {
+			if (!disposed && sequence === loadSequence) loading.value = false
+		}
+	}
+
 	async function load() {
 		const sequence = ++loadSequence
 		const name = String(toValue(currentName) || "")
@@ -78,7 +128,10 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 
 		const reference = historyReference()
 		const state = readNavigationState(window.sessionStorage, reference?.stateKey)
-		if (!navigationContextMatches(reference, state, route.name, name)) return
+		if (!navigationContextMatches(reference, state, route.name, name)) {
+			await loadDirect(sequence, name)
+			return
+		}
 
 		hasContext.value = true
 		sourceFullPath.value = state.sourceFullPath || ""
@@ -98,7 +151,19 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 	}
 
 	async function go(offset) {
-		if (navigationDisabled.value || !activeReference || !activeState || typeof window === "undefined") return false
+		if (navigationDisabled.value || typeof window === "undefined") return false
+		if (directMode) {
+			const targetName = offset < 0 ? previousName.value : nextName.value
+			if (!targetName || !directParamKey || !route.name) return false
+			await router.replace({
+				name: route.name,
+				params: { ...route.params, [directParamKey]: targetName },
+				query: route.query,
+				hash: route.hash,
+			})
+			return true
+		}
+		if (!activeReference || !activeState) return false
 		const sequence = ++loadSequence
 		const sourceReference = activeReference
 		const sourceState = activeState
@@ -144,7 +209,7 @@ export function useDocumentListNavigation({ currentName, disabled }) {
 	}
 
 	watch(
-		[() => String(toValue(currentName) || ""), () => route.fullPath],
+		[() => String(toValue(currentName) || ""), () => route.fullPath, () => String(toValue(doctype) || "")],
 		load,
 		{ immediate: true, flush: "post" },
 	)
