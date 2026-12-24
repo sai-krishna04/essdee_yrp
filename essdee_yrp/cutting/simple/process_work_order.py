@@ -15,7 +15,11 @@ from essdee_yrp.cutting.compacting.add_lot import (
 )
 from essdee_yrp.cutting.simple.add_lot import ensure_process_cost
 from essdee_yrp.cutting.simple.config import SIMPLE_CUTTING_WO_FIELD, check_simple_user
-from essdee_yrp.cutting.simple.secondary_uom import get_managed_secondary_rule
+from essdee_yrp.cutting.simple.secondary_uom import (
+	extract_managed_secondary_entries,
+	get_bucket_secondary_balances,
+	get_managed_secondary_rule,
+)
 from essdee_yrp.garment_work_order import (
 	_stitching_cloth_accessory_deliverables,
 	_validated_demands,
@@ -50,7 +54,7 @@ def get_process_preview(lot, process=None, pieces=None, from_location=None):
 		"process": process,
 		"primary_attribute": ipd.primary_item_attribute,
 		"colour_attribute": ipd.packing_attribute,
-		"pieces": [get_piece_row(lot_doc, row) for row in balance],
+		"pieces": [get_piece_row(lot_doc, ipd, process, row) for row in balance],
 		"accessories": get_popup_rows(
 			[row for row in get_process_deliverables(lot_doc, ipd, process, rows) if not is_panel(row, ipd)]
 		),
@@ -89,7 +93,9 @@ def create_process_work_order(
 	delivery_challan = None
 	if cint(make_dc):
 		quantities = get_dc_quantities(work_order, lot_doc, ipd, process, entered_rows, accessories)
-		secondary_quantities = get_entered_secondary_quantities(accessories)
+		secondary_quantities = get_dc_secondary_quantities(
+			lot_doc, ipd, process, entered_rows, accessories
+		)
 		delivery_challan = make_delivery_challan(
 			work_order, from_location, quantities, secondary_quantities=secondary_quantities
 		)
@@ -107,15 +113,45 @@ def get_valid_process(process):
 	return process
 
 
-def get_piece_row(lot_doc, row):
+def get_panel_secondary_info(garment_inputs, lot, warehouse=None, received_type=None):
+	"""Return `(secondary_uoms_rule, secondary_balances)` for a garment row's panel deliverables."""
+	rule = None
+	for row in garment_inputs or []:
+		rule = get_managed_secondary_rule(row["item_variant"])
+		if rule:
+			break
+	if not rule or not warehouse:
+		return rule, []
+	panel_maps = []
+	for row in garment_inputs or []:
+		entries = get_bucket_secondary_balances(
+			row["item_variant"], warehouse, lot=lot, received_type=received_type
+		)
+		panel_maps.append({entry["uom"]: flt(entry["qty"], 3) for entry in entries})
+	balances = []
+	for uom in rule["mandatory"]:
+		available = min((panel.get(uom, 0.0) for panel in panel_maps), default=0.0)
+		if available > 0:
+			balances.append({"uom": uom, "qty": flt(available, 3)})
+	return rule, balances
+
+
+def get_piece_row(lot_doc, ipd, process, row):
 	source = next(detail for detail in lot_doc.lot_order_details if detail.name == row["source_row"])
+	rule = row.get("secondary_uoms")
+	balances = row.get("secondary_balances") or []
+	if rule is None and "secondary_uoms" not in row:
+		deliverables = get_process_deliverables(lot_doc, ipd, process, [{"source_row": source.name, "qty": 1}])
+		garment_inputs = [d for d in deliverables if is_panel(d, ipd) and flt(d.get("qty")) > 0]
+		rule, _ = get_panel_secondary_info(garment_inputs, lot_doc.name)
 	return {
 		"source_row": row["source_row"],
 		"item": lot_doc.item,
 		"item_variant": source.item_variant,
 		"attributes": get_variant_attr_details(source.item_variant),
 		"balance": flt(row["qty"], 3),
-		"secondary_uoms": get_managed_secondary_rule(source.item_variant),
+		"secondary_uoms": rule,
+		"secondary_balances": balances,
 	}
 
 
@@ -134,10 +170,36 @@ def get_entered_pieces(pieces, balance):
 				_("Quantity {0} is more than the balance {1}.").format(qty, available[row["source_row"]])
 			)
 		if qty > 0:
-			rows.append({"source_row": row["source_row"], "qty": qty})
+			entry = {"source_row": row["source_row"], "qty": qty}
+			if row.get("secondary_quantities"):
+				entry["secondary_quantities"] = row["secondary_quantities"]
+			rows.append(entry)
 	if not rows:
 		frappe.throw(_("Enter a quantity greater than 0 for at least one size."))
 	return rows
+
+
+def get_dc_secondary_quantities(lot_doc, ipd, process, entered_rows, accessories=None):
+	"""Map entered Manage Stock secondary quantities from both piece rows and accessory rows onto DC keys."""
+	secondary = get_entered_secondary_quantities(accessories)
+	for row in entered_rows or []:
+		sec = row.get("secondary_quantities")
+		if not sec or not row.get("source_row"):
+			continue
+		deliverables = get_process_deliverables(lot_doc, ipd, process, [{"source_row": row["source_row"], "qty": 1}])
+		for panel in deliverables:
+			if not is_panel(panel, ipd):
+				continue
+			cleaned = extract_managed_secondary_entries(sec, panel["item_variant"])
+			if not cleaned:
+				continue
+			key = (panel["item_variant"], _canonical_json(panel.get("set_combination")))
+			existing = secondary.get(key) or []
+			by_uom = {entry["uom"]: flt(entry["qty"], 3) for entry in existing}
+			for entry in cleaned:
+				by_uom[entry["uom"]] = flt(by_uom.get(entry["uom"], 0.0) + flt(entry["qty"]), 3)
+			secondary[key] = [{"uom": uom, "qty": qty} for uom, qty in by_uom.items() if qty > 0]
+	return secondary
 
 
 def get_process_deliverables(lot_doc, ipd, process, rows):
@@ -180,10 +242,16 @@ def get_location_stock(lot, from_location):
 
 
 def get_location_available_pieces(lot_doc, ipd, process, from_location):
-	"""Complete piece quantities available in `from_location` for `process`, as calculate rows."""
+	"""Complete piece quantities (and managed secondary balances) available in `from_location` for `process`, as calculate rows."""
 	stock = get_location_stock(lot_doc.name, from_location)
 	if not stock:
 		return []
+	warehouse = _get_warehouse_for_supplier(from_location)
+	default_rt = (
+		frappe.db.get_single_value("YRP Stock Settings", "default_received_type")
+		if "received_type" in get_dimension_fieldnames()
+		else None
+	)
 	rows = []
 	for detail in lot_doc.lot_order_details:
 		deliverables = get_process_deliverables(lot_doc, ipd, process, [{"source_row": detail.name, "qty": 1}])
@@ -195,7 +263,17 @@ def get_location_available_pieces(lot_doc, ipd, process, from_location):
 			for row in garment_inputs
 		)
 		if available_qty > 0:
-			rows.append({"source_row": detail.name, "qty": flt(available_qty)})
+			rule, secondary_balances = get_panel_secondary_info(
+				garment_inputs, lot_doc.name, warehouse=warehouse, received_type=default_rt
+			)
+			rows.append(
+				{
+					"source_row": detail.name,
+					"qty": flt(available_qty),
+					"secondary_uoms": rule,
+					"secondary_balances": secondary_balances,
+				}
+			)
 	return rows
 
 

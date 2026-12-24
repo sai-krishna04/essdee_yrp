@@ -144,19 +144,29 @@ test("Close Cutting asks for remaining stock and values only consumed balance wh
 	const [row] = closeRows([{ deliverable_row: "d1", item_variant: "Fabric-Black-34", delivered: 50, used_in_entries: 0, balance_at_unit: 50 }])
 	assert.equal(row.remaining, 0)
 	assert.equal(closeHasRemaining([row]), false)
-	assert.deepEqual(closeRowResult(row), { used: 50, writtenOff: 50, keptInUnit: 0, invalid: false })
+	assert.deepEqual(closeRowResult(row), { used: 50, writtenOff: 50, keptInUnit: 0, secondaryWrittenOffDisplay: "", secondaryKeptDisplay: "", invalid: false })
 	row.remaining = 5
 	assert.equal(closeHasRemaining([row]), true)
-	assert.deepEqual(closeRowResult(row), { used: 45, writtenOff: 45, keptInUnit: 5, invalid: false })
+	assert.deepEqual(closeRowResult(row), { used: 45, writtenOff: 45, keptInUnit: 5, secondaryWrittenOffDisplay: "", secondaryKeptDisplay: "", invalid: false })
 	assert.deepEqual(closePayload([row]), [{ deliverable_row: "d1", remaining: 5 }])
 	// When 45 kg was already used in entries (5 kg balance at unit) and 5 kg remains, written off is 0 and 5 kg stays.
-	assert.deepEqual(closeRowResult({ delivered: 50, used_in_entries: 45, balance_at_unit: 5, remaining: 5 }), { used: 45, writtenOff: 0, keptInUnit: 5, invalid: false })
+	assert.deepEqual(closeRowResult({ delivered: 50, used_in_entries: 45, balance_at_unit: 5, remaining: 5 }), { used: 45, writtenOff: 0, keptInUnit: 5, secondaryWrittenOffDisplay: "", secondaryKeptDisplay: "", invalid: false })
+	// With Manage Stock secondary UOM (Roll), entering remaining secondary previews both written-off and kept secondary qty.
+	const rollRule = { uoms: ["Roll"], mandatory: ["Roll"], default: null, primary: "Roll" }
+	const [secRow] = closeRows([{ deliverable_row: "d2", item_variant: "Fabric-22", delivered: 90, used_in_entries: 0, balance_at_unit: 90, secondary_uoms: rollRule, secondary_balances: [{ uom: "Roll", qty: 9 }] }])
+	secRow.remaining = 10
+	secRow.secondary_quantities = [{ uom: "Roll", qty: 1 }]
+	assert.deepEqual(closeRowResult(secRow), { used: 80, writtenOff: 80, keptInUnit: 10, secondaryWrittenOffDisplay: "8 Roll", secondaryKeptDisplay: "1 Roll", invalid: false })
+	assert.deepEqual(closePayload([secRow]), [{ deliverable_row: "d2", remaining: 10, secondary_quantities: [{ uom: "Roll", qty: 1 }] }])
+	assert.equal(closeRowResult({ ...secRow, secondary_quantities: [{ uom: "Roll", qty: 10 }] }).invalid, true)
 	assert.equal(closeRowResult({ ...row, remaining: 51 }).invalid, true)
 	assert.equal(closeRowResult({ ...row, remaining: -1 }).invalid, true)
 	const { readFileSync } = await import("node:fs")
 	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleCloseDialog.vue", import.meta.url), "utf8")
 	assert.match(dialog, /<th class="erp-number">Remaining stock<\/th>/)
 	assert.match(dialog, /v-model="row\.remaining"/)
+	assert.match(dialog, /Remaining Secondary/)
+	assert.match(dialog, /SecondaryQtyInputs/)
 	assert.match(dialog, /No Stock Reduce will be checked/)
 	const editor = readFileSync(new URL("../src/departments/fabric-store/WorkOrderEditor.vue", import.meta.url), "utf8")
 	const overview = readFileSync(new URL("../src/departments/fabric-store/WorkOrderOverview.vue", import.meta.url), "utf8")
@@ -519,6 +529,7 @@ test("Simple Cutting enables Secondary UOM across workspaces, popups and tables 
 		"../src/departments/cutting/simple/SimpleGoodsReceivedNoteWorkspace.vue",
 		"../src/departments/cutting/simple/SimpleDeliverablesGrid.vue",
 		"../src/departments/cutting/simple/SimpleLotTransferDialog.vue",
+		"../src/departments/cutting/simple/SimpleEntryDialog.vue",
 		"../src/departments/cutting/simple/SimpleFabricRows.vue",
 		"../src/departments/cutting/simple/SimpleReduceStockDialog.vue",
 		"../src/departments/cutting/compacting/CompactingDeliverablesMatrix.vue",
@@ -527,6 +538,19 @@ test("Simple Cutting enables Secondary UOM across workspaces, popups and tables 
 		assert.match(source, /SecondaryQtyInputs/, rel)
 		assert.match(source, /mandatory/, rel)
 	}
+	const { entrySizes, pieceGrid, piecePayload } = await import("../src/departments/cutting/simple/simpleCutting.js")
+	const bagRule = { uoms: ["Bag"], mandatory: ["Bag"], default: null, primary: "Bag" }
+	assert.deepEqual(
+		entrySizes(["S", "M"], { S: 10, M: 0 }, { S: { secondary_quantities: [{ uom: "Bag", qty: 2 }] } }, bagRule),
+		[{ size: "S", qty: 10, secondary_quantities: [{ uom: "Bag", qty: 2 }] }],
+	)
+	assert.deepEqual(entrySizes(["S"], { S: 10 }, { S: { secondary_quantities: [{ uom: "Bag", qty: 2 }] } }, null), [{ size: "S", qty: 10 }])
+	const prefilledSections = pieceGrid(
+		[{ source_row: "r1", item: "Tee", item_variant: "Tee-S-White", attributes: { Size: "S", Colour: "White" }, balance: 50, secondary_uoms: bagRule, secondary_balances: [{ uom: "Bag", qty: 10 }] }],
+		"Size",
+		"Colour",
+	)
+	assert.deepEqual(piecePayload(prefilledSections), [{ source_row: "r1", qty: 50, secondary_quantities: [{ uom: "Bag", qty: 10 }] }])
 	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleCloseDialog.vue", import.meta.url), "utf8"), /secondary_balance_display/)
 	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleLotSummary.vue", import.meta.url), "utf8"), /secondary_qty_display/)
 	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleEntriesTable.vue", import.meta.url), "utf8"), /fabric_secondary_display/)

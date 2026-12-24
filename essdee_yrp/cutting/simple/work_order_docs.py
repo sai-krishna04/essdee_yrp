@@ -3,7 +3,9 @@ from math import floor
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
+from yrp.stock.dimensions import get_dimension_fieldnames
 from yrp.utils import get_variant_attr_details
+from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
 
 from essdee_yrp.api.supplier_warehouse import get_single_location_options
 from essdee_yrp.cutting.compacting.add_lot import (
@@ -13,7 +15,9 @@ from essdee_yrp.cutting.compacting.add_lot import (
 )
 from essdee_yrp.cutting.simple.config import check_simple_user
 from essdee_yrp.cutting.simple.process_work_order import (
+	get_dc_secondary_quantities,
 	get_lot_and_ipd,
+	get_panel_secondary_info,
 	get_process_deliverables,
 	is_panel,
 )
@@ -65,8 +69,13 @@ def _match_calculated_source_rows(wo, lot_doc):
 	return matched
 
 
-def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key):
+def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key, from_warehouse=None):
 	"""Pending piece balance on `wo` per calculated lot row, from its pending panel deliverables."""
+	default_rt = (
+		frappe.db.get_single_value("YRP Stock Settings", "default_received_type")
+		if from_warehouse and "received_type" in get_dimension_fieldnames()
+		else None
+	)
 	rows = []
 	for detail, planned_qty in _match_calculated_source_rows(wo, lot_doc):
 		deliverables = get_process_deliverables(wo_lot := lot_doc, ipd, wo.process_name, [{"source_row": detail.name, "qty": 1}])
@@ -77,6 +86,9 @@ def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key):
 			floor((flt(pending_by_key.get((row["item_variant"], _canonical_json(row.get("set_combination"))), 0)) + 1e-6) / flt(row["qty"]))
 			for row in garment_inputs
 		)
+		rule, secondary_balances = get_panel_secondary_info(
+			garment_inputs, wo_lot.name, warehouse=from_warehouse, received_type=default_rt
+		)
 		rows.append(
 			{
 				"source_row": detail.name,
@@ -84,7 +96,8 @@ def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key):
 				"item_variant": detail.item_variant,
 				"attributes": get_variant_attr_details(detail.item_variant),
 				"balance": flt(min(pending_qty, planned_qty), 3),
-				"secondary_uoms": get_managed_secondary_rule(detail.item_variant),
+				"secondary_uoms": rule,
+				"secondary_balances": secondary_balances,
 			}
 		)
 	return rows
@@ -151,7 +164,11 @@ def get_work_order_dc_preview(work_order, pieces=None):
 	parsed_pieces = frappe.parse_json(pieces) if pieces else None
 
 	if has_panel_deliverables and (wo.get("work_order_calculated_items") or []):
-		piece_rows = compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key)
+		from_location = wo.get("delivery_location") or ""
+		from_warehouse = _get_warehouse_for_supplier(from_location) if from_location else None
+		piece_rows = compute_wo_pending_pieces(
+			wo, lot_doc, ipd, pending_by_key, from_warehouse=from_warehouse
+		)
 		accessory_rows = _wo_accessory_popup_rows(wo, lot_doc, ipd, piece_rows, parsed_pieces)
 		return {
 			"work_order": wo.name,
@@ -229,7 +246,10 @@ def create_work_order_dc(work_order, from_location, pieces=None, accessories=Non
 			if qty < 0:
 				frappe.throw(_("Quantity cannot be negative."))
 			if qty > 0:
-				entered_pieces.append({"source_row": row.get("source_row"), "qty": qty})
+				entry = {"source_row": row.get("source_row"), "qty": qty}
+				if row.get("secondary_quantities"):
+					entry["secondary_quantities"] = row["secondary_quantities"]
+				entered_pieces.append(entry)
 		quantities = {}
 		if entered_pieces:
 			for row in get_process_deliverables(lot_doc, ipd, wo.process_name, entered_pieces):
@@ -246,7 +266,9 @@ def create_work_order_dc(work_order, from_location, pieces=None, accessories=Non
 				quantities[key] = quantities.get(key, 0.0) + qty
 		if not any(qty > 0 for qty in quantities.values()):
 			frappe.throw(_("Enter a quantity greater than 0 for at least one size or accessory."))
-		secondary_quantities = get_entered_secondary_quantities(accessories)
+		secondary_quantities = get_dc_secondary_quantities(
+			lot_doc, ipd, wo.process_name, entered_pieces, accessories
+		)
 
 	delivery_challan = make_delivery_challan(
 		wo, from_location, quantities, secondary_quantities=secondary_quantities

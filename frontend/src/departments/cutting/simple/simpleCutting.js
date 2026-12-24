@@ -43,9 +43,20 @@ export function entryTotals(quantities, uom, panels, tickedPanels) {
 	return { pieces, bundles: sizes.length * ticked.length, panelPieces: pieces * panelQuantity }
 }
 
-/** `sizes` argument of `create_simple_entry`: sizes with a positive qty, in the chosen uom. */
-export function entrySizes(sizes, quantities) {
-	return (sizes || []).map((size) => ({ size, qty: Number(quantities?.[size] || 0) })).filter((row) => row.qty > 0)
+/** `sizes` argument of `create_simple_entry`: sizes with a positive qty, in the chosen uom (with managed secondary quantities when configured). */
+export function entrySizes(sizes, quantities, sizeSecondary = null, pieceSecondaryRule = null) {
+	return (sizes || [])
+		.map((size) => {
+			const qty = Number(quantities?.[size] || 0)
+			if (!(qty > 0)) return null
+			const row = { size, qty }
+			if (pieceSecondaryRule && sizeSecondary?.[size]) {
+				const secondary = managedSecondaryPayload({ ...sizeSecondary[size], secondary_uoms: pieceSecondaryRule })
+				if (secondary) row.secondary_quantities = secondary
+			}
+			return row
+		})
+		.filter(Boolean)
 }
 
 /** Editable Lot Transfer rows: the server balance prefilled as qty (and managed secondary balances when present). */
@@ -111,19 +122,36 @@ export function fabricChoices(options, row = {}) {
 
 /** Close Cutting rows with Remaining stock starting at 0 (standard close writes off all balance at unit). */
 export function closeRows(rows) {
-	return (rows || []).map((row) => ({ ...row, remaining: 0 }))
+	return (rows || []).map((row) => ({ ...row, remaining: 0, secondary_quantities: [], secondary_uom: "", secondary_qty: 0 }))
 }
 
-/** True when any Close Cutting row has Remaining stock > 0, which auto-checks No Stock Reduce on the Work Order. */
+/** True when any Close Cutting row has Remaining stock (or remaining managed secondary qty) > 0, which auto-checks No Stock Reduce on the Work Order. */
 export function closeHasRemaining(rows) {
-	return (rows || []).some((row) => round(row?.remaining) > 0)
+	return (rows || []).some((row) => round(row?.remaining) > 0 || (hasManagedSecondaryUom(row) && hasSecondaryQuantity(row)))
 }
 
-/** Preview of one Close Cutting row: writes off (balance - remaining) for GRN valuation and keeps `remaining` in the unit. */
+/** Preview of one Close Cutting row: writes off (balance - remaining) for GRN valuation and keeps `remaining` (and remaining secondary UOM) in the unit. */
 export function closeRowResult(row) {
 	const balance = round(row.balance_at_unit)
 	const remaining = round(row.remaining)
-	const invalid = remaining < 0 || remaining > balance
+	let invalid = remaining < 0 || remaining > balance
+	let secondaryWrittenOffDisplay = ""
+	let secondaryKeptDisplay = ""
+	if (hasManagedSecondaryUom(row)) {
+		const balancesByUom = new Map((row.secondary_balances || []).map((entry) => [entry.uom, round(entry.qty)]))
+		const keptEntries = []
+		const writtenOffEntries = []
+		for (const entry of secondaryEntries(row, row.secondary_uoms)) {
+			const secBal = balancesByUom.get(entry.uom) || 0
+			const secRem = round(entry.qty)
+			if (secRem < 0 || secRem > secBal) invalid = true
+			if (secRem > 0) keptEntries.push({ uom: entry.uom, qty: secRem })
+			const secWriteOff = round(Math.max(secBal - secRem, 0))
+			if (secWriteOff > 0) writtenOffEntries.push({ uom: entry.uom, qty: secWriteOff })
+		}
+		secondaryKeptDisplay = formatSecondaryQuantities({ secondary_quantities: keptEntries })
+		secondaryWrittenOffDisplay = formatSecondaryQuantities({ secondary_quantities: writtenOffEntries })
+	}
 	const writtenOff = invalid ? 0 : round(balance - remaining)
 	const keptInUnit = invalid ? 0 : remaining
 	const used = round(Number(row.used_in_entries || 0) + writtenOff)
@@ -131,12 +159,21 @@ export function closeRowResult(row) {
 		used,
 		writtenOff,
 		keptInUnit,
+		secondaryWrittenOffDisplay,
+		secondaryKeptDisplay,
 		invalid,
 	}
 }
 
 export function closePayload(rows) {
-	return (rows || []).map((row) => ({ deliverable_row: row.deliverable_row, remaining: Number(row.remaining || 0) }))
+	return (rows || []).map((row) => {
+		const secondary = managedSecondaryPayload(row)
+		return {
+			deliverable_row: row.deliverable_row,
+			remaining: Number(row.remaining || 0),
+			...(secondary ? { secondary_quantities: secondary } : {}),
+		}
+	})
 }
 
 const LOT_STATUS_TONES = { Cutting: "warning", Closed: "success", "Not Started": "neutral" }
@@ -258,11 +295,22 @@ function gridCells(sections) {
 	return (sections || []).flatMap((section) => section.lines.flatMap((line) => Object.values(line.cells)))
 }
 
-/** One box per row on the size grid, starting at the row's `required_qty`, or 0 with `startAtZero`. */
+/** One box per row on the size grid, starting at the row's `required_qty` (and managed `secondary_balances` when present), or 0 with `startAtZero`. */
 export function quantityGrid(rows, primary, startAtZero = false, keep = []) {
 	return deliverableGrid(rows, primary, keep).map((section) => ({
 		...section,
-		lines: section.lines.map((line) => ({ ...line, cells: Object.fromEntries(Object.entries(line.cells).map(([column, cellRows]) => [column, { ...cellRows[0], qty: startAtZero ? 0 : cellRows[0].required_qty }])) })),
+		lines: section.lines.map((line) => ({
+			...line,
+			cells: Object.fromEntries(
+				Object.entries(line.cells).map(([column, cellRows]) => {
+					const cell = { ...cellRows[0], qty: startAtZero ? 0 : cellRows[0].required_qty }
+					if (!startAtZero && hasManagedSecondaryUom(cell) && cell.secondary_balances?.length) {
+						setSecondaryEntries(cell, cell.secondary_balances)
+					}
+					return [column, cell]
+				}),
+			),
+		})),
 	}))
 }
 
