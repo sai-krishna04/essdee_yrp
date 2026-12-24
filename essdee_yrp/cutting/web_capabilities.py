@@ -23,13 +23,23 @@ def _doctype_capability(doctype: str) -> dict[str, bool]:
 	}
 
 
-def _can_read_reports() -> bool:
-	can_read_cutting = bool(frappe.has_permission("SD YRP Cutting LaySheet", ptype="read"))
-	can_read_stock = bool(
+def _can_read_stock_balance() -> bool:
+	return bool(
 		frappe.has_permission("YRP Stock Ledger Entry", ptype="read")
 		and frappe.has_permission("YRP Stock Ledger Entry", ptype="report")
 	)
-	return can_read_cutting or can_read_stock
+
+
+def _can_read_process_pending() -> bool:
+	return bool(
+		frappe.has_permission("SD YRP Lot", ptype="read")
+		and frappe.has_permission("YRP Work Order", ptype="read")
+	)
+
+
+def _can_read_reports() -> bool:
+	can_read_cutting = bool(frappe.has_permission("SD YRP Cutting LaySheet", ptype="read"))
+	return can_read_cutting or _can_read_stock_balance()
 
 
 @frappe.whitelist()
@@ -61,8 +71,13 @@ def get_capabilities() -> dict[str, dict]:
 		"can_create": False,
 	}
 	roles = set(frappe.get_roles())
+	is_compacting_user = bool(roles & {COMPACTING_ROLE, "System Manager"})
 	capabilities["compacting-dcs"] = {
-		"can_read": bool(roles & {COMPACTING_ROLE, "System Manager"}),
+		"can_read": is_compacting_user,
+		"can_create": False,
+	}
+	capabilities["compacting-reports"] = {
+		"can_read": bool(_can_read_process_pending() or _can_read_stock_balance()),
 		"can_create": False,
 	}
 	stock_transfers = get_stock_transfers_section()

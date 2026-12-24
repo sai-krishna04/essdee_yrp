@@ -47,7 +47,7 @@
 							@dragend="drag = null"
 						>
 							<i :class="entry.card.icon" aria-hidden="true" />
-							<span>{{ entry.card.label }}</span>
+							<span>{{ entry.builderLabel || entry.card.label }}</span>
 							<Button
 								icon="pi pi-plus"
 								severity="secondary"

@@ -7,7 +7,7 @@
 			<template v-else-if="lot">
 				<header class="simple-head">
 					<div>
-						<p class="simple-head__eyebrow">Simple Cutting · Lot</p>
+						<p class="simple-head__eyebrow">Cutting · Lot</p>
 						<h1 id="simple-lot-title">{{ lot.lot }}</h1>
 						<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
 					</div>

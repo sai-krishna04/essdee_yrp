@@ -37,7 +37,10 @@ export const CARD_CATALOGUE = departments.flatMap((department) => {
 	const cards = DEPARTMENT_CARDS[department.key] || []
 	return cards
 		.filter((card, index) => cards.findIndex((other) => other.key === card.key) === index)
-		.map((card) => ({ id: `${department.key}:${card.key}`, label: `${card.label} · ${department.label}`, department, card }))
+		.map((card) => {
+			const builderLabel = card.catalogueLabel || card.label
+			return { id: `${department.key}:${card.key}`, label: `${builderLabel} · ${department.label}`, builderLabel, department, card }
+		})
 })
 
 const CATALOGUE_BY_ID = new Map(CARD_CATALOGUE.map((entry) => [entry.id, entry]))

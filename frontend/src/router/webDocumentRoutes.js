@@ -78,6 +78,10 @@ export const DEPARTMENT_RECORD_ROUTES = {
 		"YRP Work Order": (name) => `/web/cutting/compacting-dcs/${encodeURIComponent(name)}`,
 		"YRP Delivery Challan": (name) => `/web/cutting/compacting-dcs/delivery-challans/${encodeURIComponent(name)}`,
 	},
+	"/cutting/compacting-reports": {
+		"YRP Work Order": (name) => `/web/cutting/compacting-dcs/${encodeURIComponent(name)}`,
+		"YRP Delivery Challan": (name) => `/web/cutting/compacting-dcs/delivery-challans/${encodeURIComponent(name)}`,
+	},
 	"/merch-pd/lots": { ...MERCH_RECORD_ROUTES, "SD YRP Lot": lotRoute("/merch-pd"), "SD YRP PO Material Request": (name) => `/web/merch-pd/po-material-requests/${encodeURIComponent(name)}` },
 	"/merch-purchase/lots": { ...MERCH_RECORD_ROUTES, "SD YRP Lot": lotRoute("/merch-purchase"), "SD YRP PO Material Request": (name) => `/web/merch-purchase/po-material-requests/${encodeURIComponent(name)}` },
 	"/merch-purchase": { "SD YRP PO Material Request": (name) => `/web/merch-purchase/po-material-requests/${encodeURIComponent(name)}` },

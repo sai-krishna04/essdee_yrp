@@ -9,6 +9,7 @@
 	"cutting:simple-goods-received-notes",
 	"cutting:simple-reports",
 	"cutting:compacting-dcs",
+	"cutting:compacting-reports",
 	"cutting:stock-transfers",
 	"cutting:reports",
 	"fabric-store:work_orders",

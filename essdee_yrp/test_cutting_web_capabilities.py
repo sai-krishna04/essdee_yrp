@@ -39,6 +39,7 @@ class TestCuttingWebCapabilities(TestCase):
 				"simple-goods-received-notes": {"can_read": False, "can_create": False},
 				"simple-reports": {"can_read": False, "can_create": False},
 				"compacting-dcs": {"can_read": False, "can_create": False},
+				"compacting-reports": {"can_read": False, "can_create": False},
 			},
 		)
 
@@ -54,6 +55,18 @@ class TestCuttingWebCapabilities(TestCase):
 				patch("frappe.get_roles", return_value=roles),
 			):
 				self.assertEqual(get_capabilities()["compacting-dcs"]["can_read"], expected, roles)
+				self.assertFalse(get_capabilities()["compacting-reports"]["can_read"], roles)
+
+		for roles in (["Compacting User"], ["Simple Cutting User"]):
+			with (
+				patch(
+					"essdee_yrp.cutting.web_capabilities.frappe.has_permission",
+					side_effect=lambda dt, ptype: (dt, ptype) in {("SD YRP Lot", "read"), ("YRP Work Order", "read")},
+				),
+				patch("essdee_yrp.cutting.web_capabilities.get_user_simple_suppliers", return_value=[]),
+				patch("frappe.get_roles", return_value=roles),
+			):
+				self.assertTrue(get_capabilities()["compacting-reports"]["can_read"], roles)
 
 	def test_readable_parent_does_not_grant_unreadable_child_workspaces(self):
 		with patch(
