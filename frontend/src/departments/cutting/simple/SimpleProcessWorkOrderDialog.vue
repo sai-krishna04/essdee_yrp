@@ -49,7 +49,7 @@ import InputNumber from "primevue/inputnumber"
 import Message from "primevue/message"
 import ToggleSwitch from "primevue/toggleswitch"
 import { useToast } from "primevue/usetoast"
-import { reactive, ref, watch } from "vue"
+import { nextTick, onBeforeUnmount, reactive, ref, watch } from "vue"
 
 import { createProcessWorkOrder, getProcessPreview, getRecentProcessRate } from "../../../api/simpleCutting.js"
 import DateField from "../../../components/common/DateField.vue"
@@ -82,13 +82,18 @@ let accessoryRequest = 0
 let rateRequest = 0
 let accessoryTimer = null
 let resetting = false
+let autoSettingProcess = false
 
 async function reset() {
 	resetting = true
+	previewRequest += 1
+	accessoryRequest += 1
 	rateRequest += 1
+	clearTimeout(accessoryTimer)
+	accessoriesLoading.value = false
 	rateHint.value = ""
 	Object.assign(values, { process: "", fromLocation: getDefaultFromSupplier() || props.defaultFromLocation || "", supplier: "", rate: null, expectedDeliveryDate: "", makeDc: true })
-	await Promise.resolve()
+	await nextTick()
 	resetting = false
 	await loadPreview("")
 }
@@ -115,6 +120,9 @@ async function loadRecentRate() {
 
 async function loadPreview(process) {
 	const request = ++previewRequest
+	accessoryRequest += 1
+	clearTimeout(accessoryTimer)
+	accessoriesLoading.value = false
 	pieceSections.value = []
 	accessorySections.value = []
 	error.value = ""
@@ -122,7 +130,12 @@ async function loadPreview(process) {
 	try {
 		const preview = await getProcessPreview(props.lot, process || undefined, undefined, values.fromLocation || undefined)
 		if (request !== previewRequest) return
-		if (!values.process) values.process = preview.process
+		if (!values.process && preview.process) {
+			autoSettingProcess = true
+			values.process = preview.process
+			await nextTick()
+			autoSettingProcess = false
+		}
 		primaryAttribute = preview.primary_attribute
 		colourAttribute = preview.colour_attribute || ""
 		pieceSections.value = pieceGrid(preview.pieces, primaryAttribute, colourAttribute)
@@ -154,6 +167,7 @@ async function save() {
 /** Accessories follow the typed pieces: refetched a moment after the last change. */
 function refreshAccessories() {
 	clearTimeout(accessoryTimer)
+	if (!props.visible || !values.process) return
 	const pieces = piecePayload(pieceSections.value)
 	if (!pieces.some((row) => row.qty > 0)) return
 	accessoriesLoading.value = true
@@ -171,16 +185,30 @@ function refreshAccessories() {
 }
 
 watch(() => piecePayload(pieceSections.value).map((row) => row.qty).join(), (now, before) => {
-	if (before) refreshAccessories()
+	if (before && values.process) refreshAccessories()
 })
 
 watch(() => values.process, (process, previous) => {
-	if (props.visible && previous && process && process !== previous) loadPreview(process)
+	if (!props.visible || resetting || autoSettingProcess || process === previous) return
+	if (!process) {
+		previewRequest += 1
+		accessoryRequest += 1
+		clearTimeout(accessoryTimer)
+		accessoriesLoading.value = false
+		loading.value = false
+		pieceSections.value = []
+		accessorySections.value = []
+		error.value = ""
+		return
+	}
+	loadPreview(process)
 })
 
 watch(() => values.fromLocation, (location, previous) => {
 	if (props.visible && !resetting && location !== previous) loadPreview(values.process)
 })
+
+onBeforeUnmount(() => clearTimeout(accessoryTimer))
 
 watch([() => values.process, () => values.supplier], ([process, supplier]) => {
 	if (!props.visible || resetting) return

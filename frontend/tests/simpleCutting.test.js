@@ -219,18 +219,27 @@ test("Simple Stock Balance extracts lots, resolves warehouse, toggles lot select
 test("Layout Builder catalogue exposes Simple Work Order, Simple DC, Simple GRN and Simple Report cards", async () => {
 	const { getCatalogueCard } = await import("../src/departments/cardCatalogue.js")
 	const expected = [
-		["cutting:simple-lots", "Simple Lot", "/cutting/simple-lots"],
-		["cutting:work-orders", "Simple Work Order", "/cutting/work-orders"],
-		["cutting:simple-delivery-challans", "Simple DC", "/cutting/delivery-challans"],
-		["cutting:simple-goods-received-notes", "Simple GRN", "/cutting/goods-received-notes"],
-		["cutting:simple-reports", "Simple Report", "/cutting/simple-reports"],
+		["cutting:simple-lots", "Simple Lot", "Lot", "/cutting/simple-lots"],
+		["cutting:work-orders", "Simple Work Order", "Work Order", "/cutting/work-orders"],
+		["cutting:simple-delivery-challans", "Simple DC", "Delivery Challan", "/cutting/delivery-challans"],
+		["cutting:simple-goods-received-notes", "Simple GRN", "Goods Received Note", "/cutting/goods-received-notes"],
+		["cutting:simple-reports", "Simple Report", "Reports", "/cutting/simple-reports"],
+		["cutting:compacting-reports", "Compacting Report", "Reports", "/cutting/compacting-reports"],
 	]
-	for (const [id, label, to] of expected) {
+	for (const [id, builderLabel, uiLabel, to] of expected) {
 		const entry = getCatalogueCard(id)
 		assert.ok(entry, id)
-		assert.equal(entry.card.label, label, id)
+		assert.equal(entry.builderLabel, builderLabel, id)
+		assert.equal(entry.label, `${builderLabel} · Cutting`, id)
+		assert.equal(entry.card.label, uiLabel, id)
 		assert.equal(entry.card.to, to, id)
 	}
+	const { readFileSync } = await import("node:fs")
+	const compactingReports = readFileSync(new URL("../src/departments/cutting/compacting/CompactingReports.vue", import.meta.url), "utf8")
+	assert.match(compactingReports, /value:\s*"process-pending"/)
+	assert.match(compactingReports, /value:\s*"stock-balance"/)
+	assert.match(compactingReports, /SimpleProcessPendingReport/)
+	assert.match(compactingReports, /SimpleStockBalanceReport/)
 })
 
 test("Create Work Order dialog previews available qty by fromLocation and explains WO vs DC quantities", async () => {
@@ -238,6 +247,8 @@ test("Create Work Order dialog previews available qty by fromLocation and explai
 	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleProcessWorkOrderDialog.vue", import.meta.url), "utf8")
 	assert.match(dialog, /getProcessPreview\(props\.lot, process \|\| undefined, undefined, values\.fromLocation \|\| undefined\)/)
 	assert.match(dialog, /watch\(\(\) => values\.fromLocation/)
+	assert.doesNotMatch(dialog, /if \(props\.visible && previous && process && process !== previous\) loadPreview\(process\)/)
+	assert.match(dialog, /autoSettingProcess/)
 	assert.match(dialog, /full available quantity in/)
 	assert.match(dialog, /rows with 0 are omitted/)
 	assert.match(dialog, /Draft DC \$\{result\.delivery_challan\}/)
