@@ -26,6 +26,15 @@
 				<label v-for="size in lot.sizes || []" :key="size" class="simple-entry-size" :class="{ 'simple-entry-size--filled': Number(quantities[size]) > 0 }">
 					<strong>{{ size }}</strong>
 					<InputNumber v-model="quantities[size]" :min="0" :use-grouping="false" placeholder="0" input-class="simple-number-input" :aria-label="`${size} quantity`" />
+					<div v-if="pieceSecondaryRule" class="simple-entry-size__secondary" @click.stop>
+						<SecondaryQtyInputs
+							:cell="sizeSecondaryCell(size)"
+							:item-rule="pieceSecondaryRule"
+							:require-mandatory="Number(quantities[size]) > 0"
+							:label="`${size} secondary quantity`"
+							@update="updateSizeSecondary(size, $event)"
+						/>
+					</div>
 					<small v-if="uom === 'Dozen' && Number(quantities[size]) > 0">{{ quantities[size] }} dz = <b>{{ toPieces(quantities[size], uom) }} pcs</b></small>
 					<small>bal {{ formatNumber(balance[size] ?? 0) }} pcs</small>
 				</label>
@@ -71,10 +80,12 @@ import { computed, reactive, ref, watch } from "vue"
 
 import { createSimpleEntry, getEntryFields } from "../../../api/simpleCutting.js"
 import DateField from "../../../components/common/DateField.vue"
+import SecondaryQtyInputs from "../../../components/stock/SecondaryQtyInputs.vue"
 import { todayIso } from "../../../components/reports/reportUtils.js"
+import { hasRequiredSecondaryQuantity, setSecondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
 import SimpleColourField from "./SimpleColourField.vue"
 import SimpleFabricRows from "./SimpleFabricRows.vue"
-import { ENTRY_UOMS, balanceToCut, defaultEntryWorkOrder, defaultPanels, entrySizes, entryTotals, formatNumber, toPieces } from "./simpleCutting.js"
+import { ENTRY_UOMS, balanceToCut, defaultEntryWorkOrder, defaultPanels, entrySizes, entryTotals, formatNumber, hasManagedSecondaryUom, toPieces } from "./simpleCutting.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -88,6 +99,7 @@ const colour = ref("")
 const processedDate = ref(todayIso())
 const uom = ref("Piece")
 const quantities = reactive({})
+const sizeSecondary = reactive({})
 const panels = ref([])
 const majorColour = ref("")
 const setColour = ref("")
@@ -109,6 +121,22 @@ const availableCutters = computed(() => {
 const balance = computed(() => balanceToCut(props.lot.order).find((row) => row.colour === colour.value)?.values || {})
 const totals = computed(() => entryTotals(quantities, uom.value, props.lot.panels, panels.value))
 const fabricOptions = computed(() => props.lot.fabric_options?.[workOrder.value] || [])
+const pieceSecondaryRule = computed(() => {
+	const rule = props.lot.piece_secondary_uoms?.[workOrder.value] || null
+	return hasManagedSecondaryUom({ secondary_uoms: rule }) ? rule : null
+})
+
+function sizeSecondaryCell(size) {
+	if (!sizeSecondary[size]) {
+		sizeSecondary[size] = { secondary_quantities: [], secondary_uom: "", secondary_qty: 0 }
+	}
+	return sizeSecondary[size]
+}
+
+function updateSizeSecondary(size, entries) {
+	const cell = sizeSecondaryCell(size)
+	setSecondaryEntries(cell, entries)
+}
 
 function reset() {
 	workOrder.value = defaultEntryWorkOrder(props.lot.work_orders)
@@ -117,6 +145,7 @@ function reset() {
 	processedDate.value = todayIso()
 	uom.value = "Piece"
 	for (const key of Object.keys(quantities)) delete quantities[key]
+	for (const key of Object.keys(sizeSecondary)) delete sizeSecondary[key]
 	panels.value = defaultPanels(props.lot.panels)
 	fabric.value = []
 	error.value = ""
@@ -139,6 +168,12 @@ async function loadFields() {
 function validationError() {
 	if (!workOrder.value || !cutter.value || !colour.value || !processedDate.value) return "Work Order, Cutter, Colour and Processed Date are required."
 	if (!entrySizes(props.lot.sizes, quantities).length) return "Enter a quantity for at least one size."
+	if (pieceSecondaryRule.value) {
+		const missingSize = (props.lot.sizes || []).find(
+			(size) => Number(quantities[size]) > 0 && !hasRequiredSecondaryQuantity(sizeSecondaryCell(size), pieceSecondaryRule.value),
+		)
+		if (missingSize) return `Enter ${pieceSecondaryRule.value.mandatory.join(" / ")} quantity for size ${missingSize}.`
+	}
 	if (!panels.value.length) return "Tick at least one panel."
 	if (fields.value.major_colour && !majorColour.value) return "Major Colour is required."
 	if (fields.value.set_colour && !setColour.value) return "Set Colour is required."
@@ -154,7 +189,7 @@ async function save() {
 		const payload = await createSimpleEntry({
 			lot: props.lot.lot, work_order: workOrder.value, cutter: cutter.value, colour: colour.value,
 			processed_date: processedDate.value,
-			sizes: entrySizes(props.lot.sizes, quantities), uom: uom.value, panels: panels.value,
+			sizes: entrySizes(props.lot.sizes, quantities, sizeSecondary, pieceSecondaryRule.value), uom: uom.value, panels: panels.value,
 			major_colour: majorColour.value || null, set_colour: setColour.value || null,
 			fabric: fabric.value.length ? fabric.value : null,
 		})
@@ -184,6 +219,7 @@ watch(availableCutters, (options) => {
 .simple-entry-size small { color: var(--erp-text-muted); font-size: var(--erp-font-size-min); }
 .simple-entry-size small b { color: var(--erp-accent-ink); }
 .simple-entry-size :deep(.p-inputnumber) { width: 100%; }
+.simple-entry-size__secondary { margin-top: 2px; }
 .simple-entry-totals { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 12px; background: var(--erp-surface-muted); border-radius: var(--erp-control-radius); }
 .simple-entry-panels { display: flex; flex-wrap: wrap; gap: 8px; }
 .simple-entry-panel { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--erp-border); border-radius: var(--erp-control-radius); cursor: pointer; }

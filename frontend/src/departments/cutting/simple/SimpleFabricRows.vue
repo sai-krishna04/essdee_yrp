@@ -57,15 +57,32 @@ const emit = defineEmits(["update:modelValue"])
 const choices = (row) => fabricChoices(props.options, row)
 
 function matchedRule(row) {
-	const match = (props.options || []).find(
-		(option) => option.cloth_type === row.cloth_type && option.colour === row.colour && option.dia === row.dia,
+	const candidates = (props.options || []).filter(
+		(option) =>
+			(!row.cloth_type || option.cloth_type === row.cloth_type)
+			&& (!row.colour || option.colour === row.colour)
+			&& (!row.dia || option.dia === row.dia),
 	)
-	return hasManagedSecondaryUom(match) ? match.secondary_uoms : null
+	const match = candidates.find((option) => hasManagedSecondaryUom(option))
+	return match ? match.secondary_uoms : null
 }
 
 function add() {
 	const cloths = fabricChoices(props.options).cloths
-	emit("update:modelValue", [...props.modelValue, { cloth_type: cloths.length === 1 ? cloths[0] : "", colour: props.defaultColour, dia: "", used_weight: null, secondary_quantities: [] }])
+	const draft = {
+		cloth_type: cloths.length === 1 ? cloths[0] : "",
+		colour: props.defaultColour || "",
+		dia: "",
+		used_weight: null,
+		secondary_quantities: [],
+	}
+	const available = fabricChoices(props.options, draft)
+	if (!draft.colour || !available.colours.includes(draft.colour)) {
+		draft.colour = available.colours.length === 1 ? available.colours[0] : ""
+	}
+	const withColour = fabricChoices(props.options, draft)
+	if (withColour.dias.length === 1) draft.dia = withColour.dias[0]
+	emit("update:modelValue", [...props.modelValue, draft])
 }
 
 function update(index, values) {

@@ -1528,7 +1528,7 @@ def print_labels(print_items, lay_no, doc_name, print_order, cutting_plan=None, 
 	}
 
 
-def post_laysheet_outputs(cls_doc, work_order, actual_date=None):
+def post_laysheet_outputs(cls_doc, work_order, actual_date=None, size_secondary=None):
 	"""Book a LaySheet's cut quantities, cloth Dia conversion, GRN and bundle ledger; returns the GRN."""
 	update_cutting_plan(cls_doc.name)
 	if cls_doc.cutting_plan:
@@ -1538,7 +1538,7 @@ def post_laysheet_outputs(cls_doc, work_order, actual_date=None):
 	if not work_order:
 		return None
 	update_cloth_stock(cls_doc, -1, 1)
-	grn = create_grn_entry(cls_doc.name, actual_date=actual_date)
+	grn = create_grn_entry(cls_doc.name, actual_date=actual_date, size_secondary=size_secondary)
 	if _bundle_movement_enabled(cls_doc):
 		create_cut_bundle_ledger(cls_doc)
 	return grn
@@ -2883,7 +2883,7 @@ def _allocate_cutting_input(input_qty, accessory_qty, accessory_outputs, panel_o
 
 
 @frappe.whitelist()
-def create_grn_entry(doc_name, actual_date=None):
+def create_grn_entry(doc_name, actual_date=None, size_secondary=None):
 	cls_doc = frappe.get_doc("SD YRP Cutting LaySheet", doc_name)
 	cls_doc.check_permission("write")
 	_lock_cutting_laysheet(doc_name)
@@ -2960,6 +2960,22 @@ def create_grn_entry(doc_name, actual_date=None):
 			grn.set(dimension, defaults[dimension])
 	if actual_date and grn.meta.get_field("actual_date"):
 		grn.actual_date = getdate(actual_date)
+	if size_secondary:
+		from yrp.utils import get_variant_attr_details
+
+		from essdee_yrp.cutting.simple.secondary_uom import apply_managed_secondary_to_row
+
+		primary_attr = frappe.get_cached_value(
+			"YRP Item Production Detail", production_detail, "primary_item_attribute"
+		)
+		for receipt_row in receipt_rows:
+			if flt(receipt_row.get("quantity")) <= 0 or not primary_attr:
+				continue
+			size_val = get_variant_attr_details(receipt_row.get("item_variant")).get(primary_attr)
+			if size_val and size_secondary.get(size_val):
+				apply_managed_secondary_to_row(
+					receipt_row, size_secondary[size_val], receipt_row.get("item_variant")
+				)
 	grn.set("items", receipt_rows)
 
 	grn.flags.from_cls = True

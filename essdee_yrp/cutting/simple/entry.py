@@ -46,7 +46,13 @@ def create_simple_entry(
 		plan = get_or_create_plan(wo, user)
 		marker = make_marker(plan, values)
 		laysheet = make_laysheet(plan, marker, values)
-		post_entry(laysheet, wo, user, processed_date=values.processed_date)
+		post_entry(
+			laysheet,
+			wo,
+			user,
+			processed_date=values.processed_date,
+			size_secondary=values.size_secondary,
+		)
 	from essdee_yrp.cutting.simple.lot_workspace import get_simple_lot
 
 	return get_simple_lot(lot)
@@ -79,11 +85,13 @@ def get_entry_values(
 	panels = get_panels(ipd, panels)
 	choices = entries.get_colour_choices(wo, panels, colour)
 	resolved_date = str(getdate(processed_date)) if processed_date else nowdate()
+	sizes, size_secondary = get_sizes_with_secondary(ipd, sizes, uom)
 	return frappe._dict(
 		cutter=cutter,
 		colour=colour,
 		panels=panels,
-		sizes=get_sizes(ipd, sizes, uom),
+		sizes=sizes,
+		size_secondary=size_secondary,
 		major_colour=entries.resolve_choice(choices["major_colour"], major_colour, _("Major Colour")),
 		set_colour=entries.resolve_choice(choices["set_colour"], set_colour, _("Set Colour")),
 		fabric=get_fabric_rows(wo, fabric),
@@ -92,19 +100,29 @@ def get_entry_values(
 
 
 def get_sizes(ipd, sizes, uom):
+	quantities, _secondary = get_sizes_with_secondary(ipd, sizes, uom)
+	return quantities
+
+
+def get_sizes_with_secondary(ipd, sizes, uom):
 	if uom not in UOM_FACTORS:
 		frappe.throw(_("Unit must be Piece or Dozen."))
 	available = get_ipd_primary_values(ipd.name)
 	quantities = {}
+	secondary_by_size = {}
 	for row in frappe.parse_json(sizes) or []:
 		if not flt(row.get("qty")):
 			continue
 		if row.get("size") not in available:
 			frappe.throw(_("Size {0} is not in this item.").format(row.get("size")))
-		quantities[row["size"]] = entries.whole_quantity(row["qty"], row["size"]) * UOM_FACTORS[uom]
+		size = row["size"]
+		quantities[size] = entries.whole_quantity(row["qty"], size) * UOM_FACTORS[uom]
+		sec = row.get("secondary_quantities")
+		if sec:
+			secondary_by_size[size] = sec
 	if not quantities:
 		frappe.throw(_("Enter the quantity for at least one size."))
-	return quantities
+	return quantities, secondary_by_size
 
 
 def get_panels(ipd, panels):
@@ -253,10 +271,12 @@ def make_laysheet(plan, marker, values):
 	return frappe.get_doc("SD YRP Cutting LaySheet", created["name"])
 
 
-def post_entry(cls_doc, wo, user, processed_date=None):
+def post_entry(cls_doc, wo, user, processed_date=None, size_secondary=None):
 	laysheet = frappe.get_module(LAYSHEET_MODULE)
 	assert_cut_bundle_cancelled_lot(cls_doc.lot)
-	grn = laysheet.post_laysheet_outputs(cls_doc, wo.name, actual_date=processed_date)
+	grn = laysheet.post_laysheet_outputs(
+		cls_doc, wo.name, actual_date=processed_date, size_secondary=size_secondary
+	)
 	laysheet.mark_labels_printed(cls_doc.name, grn)
 	stamp_user(user, cls_doc, grn)
 

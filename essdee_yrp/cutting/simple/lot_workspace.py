@@ -254,6 +254,7 @@ def build_lot(lot, work_orders):
 		"cutters_by_work_order": cutters_by_work_order,
 		"order": order,
 		"panels": get_panels(ipd),
+		"piece_secondary_uoms": {row.name: get_piece_secondary_rule(row) for row in work_orders},
 		"fabric_options": {row.name: get_fabric_options(row) for row in work_orders},
 		"entries": entries,
 		"summary": summary.get_summary(lot, work_orders, ipd),
@@ -315,6 +316,21 @@ def get_panels(ipd):
 		panel = attribute_value(row.stiching_attribute_value)
 		panels.append({"panel": panel, "quantity": flt(row.quantity) or 1, "is_major": cint(panel == major)})
 	return panels
+
+
+def get_piece_secondary_rule(work_order):
+	"""Manage Stock Secondary UOM rule of a cutting Work Order's cut-panel outputs, if any."""
+	variants = frappe.get_all(
+		"YRP Work Order Receivables",
+		filters={"parent": work_order.name, "parenttype": "YRP Work Order"},
+		pluck="item_variant",
+		limit=10,
+	)
+	for variant in variants:
+		rule = get_managed_secondary_rule(variant)
+		if rule:
+			return rule
+	return None
 
 
 def get_fabric_options(work_order):
