@@ -51,7 +51,7 @@
 						<template #option="{ option }">
 							<div class="reduce-item-option">
 								<strong>{{ option.item }}</strong>
-								<small>{{ formatNumber(option.total_qty, 3) }} {{ option.uom }} · {{ option.lot_count }} {{ option.lot_count === 1 ? "lot" : "lots" }}</small>
+								<small>{{ formatNumber(option.total_qty, 3) }} {{ option.uom }}<template v-if="option.secondary_total_display"> · {{ option.secondary_total_display }}</template> · {{ option.lot_count }} {{ option.lot_count === 1 ? "lot" : "lots" }}</small>
 							</div>
 						</template>
 					</Select>
@@ -61,6 +61,7 @@
 					<div class="reduce-stock-total">
 						<span>Total qty to reduce to zero</span>
 						<strong>{{ formatNumber(preview.totalQty, 3) }} {{ preview.uom }}</strong>
+						<strong v-if="preview.secondaryTotalDisplay">({{ preview.secondaryTotalDisplay }})</strong>
 						<small>across {{ preview.lots.length }} of {{ lots.length }} selected {{ lots.length === 1 ? "lot" : "lots" }}</small>
 					</div>
 
@@ -73,6 +74,8 @@
 									<th class="erp-number">Current Stock</th>
 									<th class="erp-number">Reduce Qty</th>
 									<th class="erp-number">New Stock</th>
+									<th v-if="preview.secondaryUoms" class="erp-number">Current Secondary</th>
+									<th v-if="preview.secondaryUoms" class="erp-number">{{ secondaryHeading }}</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -82,6 +85,18 @@
 									<td class="erp-number">{{ formatNumber(row.qty, 3) }} {{ row.uom }}</td>
 									<td class="erp-number reduce-qty-cell">-{{ formatNumber(row.qty, 3) }}</td>
 									<td class="erp-number">0.000</td>
+									<td v-if="preview.secondaryUoms" class="erp-number">{{ row.secondary_balance_display || "—" }}</td>
+									<td v-if="preview.secondaryUoms" class="erp-number reduce-secondary-cell">
+										<SecondaryQtyInputs
+											v-if="hasManagedSecondaryUom(row)"
+											:cell="row"
+											:item-rule="row.secondary_uoms"
+											:require-mandatory="Number(row.qty) > 0"
+											:label="`Reduce secondary quantity for ${row.lot}`"
+											@update="setSecondaryEntries(row, $event)"
+										/>
+										<span v-else>—</span>
+									</td>
 								</tr>
 							</tbody>
 						</table>
@@ -114,7 +129,9 @@ import { useToast } from "primevue/usetoast"
 import { computed, ref, watch } from "vue"
 
 import { getReducibleItems, reduceLotStock } from "../../../api/simpleCutting.js"
-import { formatNumber, reduceStockPreview } from "./simpleCutting.js"
+import SecondaryQtyInputs from "../../../components/stock/SecondaryQtyInputs.vue"
+import { hasRequiredSecondaryQuantity, secondaryEntries, secondaryQtyLabel, setSecondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
+import { formatNumber, hasManagedSecondaryUom, reduceStockPreview } from "./simpleCutting.js"
 import "./simple.css"
 
 const props = defineProps({
@@ -136,6 +153,7 @@ const comments = ref("")
 let loadSequence = 0
 
 const preview = computed(() => reduceStockPreview(rows.value, selectedItem.value))
+const secondaryHeading = computed(() => secondaryQtyLabel(preview.value.secondaryUoms?.mandatory || []))
 
 async function loadItems() {
 	const sequence = ++loadSequence
@@ -150,7 +168,13 @@ async function loadItems() {
 		const result = await getReducibleItems(props.warehouse, props.lots)
 		if (sequence !== loadSequence) return
 		items.value = result?.items || []
-		rows.value = result?.rows || []
+		rows.value = (result?.rows || []).map((row) => {
+			const next = { ...row }
+			if (hasManagedSecondaryUom(next)) {
+				setSecondaryEntries(next, next.secondary_balances || [])
+			}
+			return next
+		})
 		if (items.value.length === 1) selectedItem.value = items.value[0].item
 	} catch (reason) {
 		if (sequence === loadSequence) error.value = reason?.message || "Unable to load items for the selected lots."
@@ -161,10 +185,31 @@ async function loadItems() {
 
 async function save() {
 	if (!selectedItem.value || !preview.value.rows.length || saving.value) return
+	const missingSecondary = preview.value.rows.find(
+		(row) => Number(row.qty) > 0 && hasManagedSecondaryUom(row) && !hasRequiredSecondaryQuantity(row, row.secondary_uoms),
+	)
+	if (missingSecondary) {
+		error.value = `Enter Secondary Qty (${missingSecondary.secondary_uoms.mandatory.join(" / ")}) for ${missingSecondary.lot}.`
+		return
+	}
 	saving.value = true
 	error.value = ""
 	try {
-		const result = await reduceLotStock(props.warehouse, props.lots, selectedItem.value, props.supplier, comments.value)
+		const secondaryOverrides = preview.value.secondaryUoms
+			? preview.value.rows.map((row) => ({
+				lot: row.lot || "",
+				received_type: row.received_type || "",
+				secondary_quantities: secondaryEntries(row, row.secondary_uoms),
+			}))
+			: null
+		const result = await reduceLotStock(
+			props.warehouse,
+			props.lots,
+			selectedItem.value,
+			props.supplier,
+			comments.value,
+			secondaryOverrides,
+		)
 		toast.add({
 			severity: "success",
 			summary: `Stock reduced · ${result.stock_update}`,
@@ -258,5 +303,9 @@ watch(() => props.visible, (visible) => {
 .reduce-qty-cell {
 	color: var(--erp-danger);
 	font-weight: 700;
+}
+
+.reduce-secondary-cell {
+	min-width: 140px;
 }
 </style>

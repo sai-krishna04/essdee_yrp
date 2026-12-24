@@ -66,8 +66,15 @@ export function getReducibleItems(warehouse, lots) {
 	return callRead(`${SIMPLE}.stock_reduce.get_reducible_items`, { warehouse, lots })
 }
 
-export function reduceLotStock(warehouse, lots, item, supplier = "", comments = "") {
-	return callMethod(`${SIMPLE}.stock_reduce.reduce_lot_stock`, { warehouse, lots, item, supplier, comments })
+export function reduceLotStock(warehouse, lots, item, supplier = "", comments = "", secondaryQuantities = null) {
+	return callMethod(`${SIMPLE}.stock_reduce.reduce_lot_stock`, {
+		warehouse,
+		lots,
+		item,
+		supplier,
+		comments,
+		...(secondaryQuantities ? { secondary_quantities: secondaryQuantities } : {}),
+	})
 }
 
 export function getWorkOrderDcPreview(workOrder, pieces) {

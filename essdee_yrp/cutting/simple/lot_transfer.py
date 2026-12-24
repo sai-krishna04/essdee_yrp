@@ -4,6 +4,12 @@ from frappe.utils import flt, nowdate, nowtime
 
 from essdee_yrp.cutting.simple import summary
 from essdee_yrp.cutting.simple.config import as_system_user, check_simple_user
+from essdee_yrp.cutting.simple.secondary_uom import (
+	apply_managed_secondary_to_row,
+	get_bucket_secondary_balances,
+	get_managed_secondary_rule,
+)
+from essdee_yrp.secondary_uom.rule import set_secondary_quantities
 
 
 @frappe.whitelist()
@@ -45,17 +51,32 @@ def get_transfer_items(lot, to_lot, work_orders, rows):
 		qty = flt(row.get("qty"), 3)
 		if not source or qty <= 0:
 			continue
-		items.append(
-			{
-				"item": source.item,
-				"from_lot": lot,
-				"to_lot": to_lot,
-				"warehouse": source.warehouse,
-				"received_type": source.received_type,
-				"qty": qty,
-				"uom": source.uom,
-			}
-		)
+		item_row = {
+			"item": source.item,
+			"from_lot": lot,
+			"to_lot": to_lot,
+			"warehouse": source.warehouse,
+			"received_type": source.received_type,
+			"qty": qty,
+			"uom": source.uom,
+		}
+		if get_managed_secondary_rule(source.item):
+			entered = apply_managed_secondary_to_row(
+				item_row, row.get("secondary_quantities"), source.item
+			)
+			if not entered:
+				balances = get_bucket_secondary_balances(
+					source.item,
+					source.warehouse,
+					lot=lot,
+					received_type=source.received_type,
+				)
+				positive = [entry for entry in balances if flt(entry.get("qty")) > 0]
+				if positive:
+					share = min(qty / flt(source.qty), 1.0) if flt(source.qty) > 0 else 1.0
+					scaled = [{"uom": entry["uom"], "qty": flt(entry["qty"] * share, 3)} for entry in positive]
+					set_secondary_quantities(item_row, scaled)
+		items.append(item_row)
 	if not items:
 		frappe.throw(_("Enter a quantity for at least one fabric in the lot."))
 	return items

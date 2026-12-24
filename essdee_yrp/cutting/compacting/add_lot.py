@@ -1,7 +1,6 @@
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
-from yrp.stock.save_stock_items import group_items_for_ui
 from yrp.utils import get_variant_attr_details
 
 from essdee_yrp.api.supplier_warehouse import get_single_location_options
@@ -13,6 +12,10 @@ from essdee_yrp.cutting.simple.config import (
 	get_cutting_process,
 	is_cutting_work_order,
 )
+from essdee_yrp.cutting.simple.secondary_uom import (
+	apply_managed_secondary_to_row,
+	get_managed_secondary_rule,
+)
 from essdee_yrp.garment_work_order import (
 	_validated_demands,
 	calculate_garment_process_rows,
@@ -20,6 +23,7 @@ from essdee_yrp.garment_work_order import (
 )
 from essdee_yrp.item_matrix import _canonical_json
 from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
+from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 DELIVERY_CHALLAN = "YRP Delivery Challan"
 
@@ -80,6 +84,7 @@ def get_popup_rows(rows):
 			"set_combination": _canonical_json(row.get("set_combination")),
 			"required_qty": flt(row["qty"], 3),
 			"uom": row.get("uom"),
+			"secondary_uoms": get_managed_secondary_rule(row["item_variant"]),
 		}
 		for row in rows
 	]
@@ -89,15 +94,30 @@ def get_popup_rows(rows):
 def create_compacting_lot(lot, from_location, supplier, quantities):
 	"""Submit the lot's cutting Work Order with Process Cost Pending and create a draft DC of the entered quantities."""
 	check_compacting_user()
-	quantities = get_entered_quantities(quantities)
+	entered_quantities = get_entered_quantities(quantities)
+	secondary_quantities = get_entered_secondary_quantities(quantities)
 	for location in (from_location, supplier):
 		if not location or not frappe.db.exists("Supplier", location):
 			frappe.throw(_("Select a valid location."))
 	lot_doc = get_lot(lot)
 	check_no_cutting_work_order(lot)
 	work_order = make_work_order(lot_doc, from_location, supplier)
-	delivery_challan = make_delivery_challan(work_order, from_location, quantities)
+	delivery_challan = make_delivery_challan(
+		work_order, from_location, entered_quantities, secondary_quantities=secondary_quantities
+	)
 	return {"lot": lot, "work_order": work_order.name, "delivery_challan": delivery_challan}
+
+
+def get_entered_secondary_quantities(quantities):
+	"""{(item_variant, set_combination): secondary_quantities} from popup rows that carry secondary entries."""
+	secondary = {}
+	for row in frappe.parse_json(quantities) or []:
+		entries = row.get("secondary_quantities")
+		if not entries:
+			continue
+		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
+		secondary[key] = entries
+	return secondary
 
 
 def get_entered_quantities(quantities):
@@ -156,17 +176,20 @@ def make_work_order(lot_doc, from_location, supplier):
 	return work_order
 
 
-def make_delivery_challan(work_order, from_location, quantities):
+def make_delivery_challan(work_order, from_location, quantities, secondary_quantities=None):
 	"""Create a draft DC of the Work Order with the popup quantities on its deliverable rows."""
 	from essdee_yrp.fabric_store.documents.delivery_challan import save_delivery_challan
 	from essdee_yrp.work_order_actions import get_delivery_challan_defaults
 
 	rows = get_delivery_challan_defaults(work_order.name).get("items") or []
 	unmatched = dict(quantities)
+	secondary_map = dict(secondary_quantities or {})
 	for row in rows:
 		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
 		qty = unmatched.pop(key, 0)
 		row["qty"] = row["delivered_quantity"] = qty
+		if qty > 0 and key in secondary_map:
+			apply_managed_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
 	if any(unmatched.values()):
 		frappe.throw(_("The lot's deliverables changed. Close the popup and add the lot again."))
 	location = get_single_location_options(supplier=from_location)

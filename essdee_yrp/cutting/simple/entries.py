@@ -3,6 +3,11 @@ from frappe import _
 from frappe.utils import cint, flt
 from yrp.attribute_links import value as attribute_value
 
+from essdee_yrp.cutting.simple.secondary_uom import (
+	format_secondary_entries,
+	get_managed_secondary_rule,
+	sum_secondary_entries,
+)
 from essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_laysheet.sd_yrp_cutting_laysheet import (
 	get_panel_input_fields,
 )
@@ -45,6 +50,7 @@ def get_entry_row(laysheet, work_orders):
 	)
 	sizes = [{"size": attribute_value(row.size), "qty": flt(row.quantity)} for row in items]
 	block = get_cancel_block(laysheet, work_orders[work_order])
+	fabric_secondary_display = get_entry_fabric_secondary_display(laysheet, work_orders[work_order])
 	return {
 		"laysheet": laysheet.name,
 		"posting_date": laysheet.posting_date,
@@ -57,11 +63,41 @@ def get_entry_row(laysheet, work_orders):
 		"total_qty": sum(row["qty"] for row in sizes),
 		"panels": [panel.strip() for panel in (laysheet.calculated_parts or "").split(",") if panel.strip()],
 		"fabric_kg": flt(laysheet.total_used_weight, 3),
+		"fabric_secondary_display": fabric_secondary_display,
 		"grn": laysheet.goods_received_note,
 		"status": laysheet.status,
 		"can_cancel": not block,
 		"cancel_block": block,
 	}
+
+
+def get_entry_fabric_secondary_display(laysheet, work_order):
+	"""Formatted Manage Stock secondary qty (e.g. '2 Roll') from the laysheet's cloth rows, else ''."""
+	if not laysheet.get("name") or not flt(laysheet.get("total_used_weight")):
+		return ""
+	cloth_rows = frappe.get_all(
+		"SD YRP Cutting LaySheet Cloth Detail",
+		filters={"parent": laysheet.name, "parenttype": "SD YRP Cutting LaySheet"},
+		fields=["cloth_type", "colour", "dia", "no_of_rolls"],
+	)
+	if not any(flt(row.get("no_of_rolls")) > 0 for row in cloth_rows):
+		return ""
+	from essdee_yrp.cutting.simple.lot_workspace import get_fabric_options
+
+	by_key = {
+		(row["cloth_type"], row["colour"], row["dia"]): row["item_variant"]
+		for row in get_fabric_options(work_order)
+	}
+	entries = []
+	for row in cloth_rows:
+		rolls = flt(row.get("no_of_rolls"), 3)
+		if rolls <= 0:
+			continue
+		variant = by_key.get((row.get("cloth_type"), row.get("colour"), row.get("dia")))
+		rule = get_managed_secondary_rule(variant)
+		if rule:
+			entries.append([{"uom": rule["primary"], "qty": rolls}])
+	return format_secondary_entries(sum_secondary_entries(entries))
 
 
 def get_cancel_block(laysheet, work_order):

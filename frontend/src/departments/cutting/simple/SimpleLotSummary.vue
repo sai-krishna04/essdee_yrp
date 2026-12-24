@@ -18,7 +18,7 @@
 			<div v-if="!transfers.length" class="erp-empty-state"><i class="pi pi-arrow-right-arrow-left" aria-hidden="true" /><strong>No Lot Transfers</strong><span>Leftover fabric moved to another lot shows here.</span></div>
 			<div v-else class="erp-table-wrap">
 				<table class="erp-data-table simple-table">
-					<thead><tr><th>Date</th><th>Lot Transfer</th><th>To Lot</th><th>Item</th><th class="erp-number">Qty</th></tr></thead>
+					<thead><tr><th>Date</th><th>Lot Transfer</th><th>To Lot</th><th>Item</th><th class="erp-number">Qty</th><th v-if="hasTransferSecondary" class="erp-number">Secondary Qty</th></tr></thead>
 					<tbody>
 						<tr v-for="(row, index) in transfers" :key="`${row.name}-${index}`">
 							<td>{{ formatDisplayDate(row.posting_date) }}</td>
@@ -26,6 +26,7 @@
 							<td>{{ row.to_lot }}</td>
 							<td>{{ row.item }}</td>
 							<td class="erp-number">{{ formatNumber(row.qty, 2) }} {{ row.uom }}</td>
+							<td v-if="hasTransferSecondary" class="erp-number">{{ row.secondary_qty_display || "—" }}</td>
 						</tr>
 					</tbody>
 				</table>
@@ -49,6 +50,7 @@ const emit = defineEmits(["transfer", "close"])
 const permissions = computed(() => props.lot.permissions || {})
 const groups = computed(() => summaryMatrixGroups(props.lot.summary, props.lot.lot))
 const transfers = computed(() => props.lot.lot_transfers || [])
+const hasTransferSecondary = computed(() => transfers.value.some((row) => Boolean(row.secondary_qty_display)))
 const closableWorkOrders = computed(() => (permissions.value.can_close ? (props.lot.work_orders || []).filter((row) => (row.open_status || "Open") === "Open") : []))
 const shortName = (name) => String(name).split("-").pop()
 </script>

@@ -4,6 +4,7 @@ from frappe.utils import flt, getdate, nowdate
 from yrp.yrp.doctype.yrp_item_production_detail.yrp_item_production_detail import get_ipd_primary_values
 
 from essdee_yrp.cutting.simple import entries
+from essdee_yrp.cutting.simple.secondary_uom import extract_managed_secondary_entries
 from essdee_yrp.cutting.simple.config import (
 	add_cut_bundle_cancelled_lot,
 	as_system_user,
@@ -122,22 +123,27 @@ def get_panels(ipd, panels):
 def get_fabric_rows(wo, fabric):
 	from essdee_yrp.cutting.simple.lot_workspace import get_fabric_options
 
-	options = {(row["cloth_type"], row["colour"], row["dia"]) for row in get_fabric_options(wo)}
+	options = {
+		(row["cloth_type"], row["colour"], row["dia"]): row for row in get_fabric_options(wo)
+	}
 	rows = []
 	for row in frappe.parse_json(fabric) or []:
 		key = (row.get("cloth_type"), row.get("colour"), row.get("dia"))
-		if key not in options:
+		option = options.get(key)
+		if not option:
 			frappe.throw(
 				_("Fabric {0} is not delivered on Work Order {1}.").format(" / ".join(map(str, key)), wo.name)
 			)
 		if flt(row.get("used_weight")) <= 0:
 			frappe.throw(_("Fabric {0}: enter the used kg.").format(" / ".join(key)))
-		rows.append(get_cloth_detail(row))
+		rows.append(get_cloth_detail(row, item_variant=option.get("item_variant")))
 	return rows
 
 
-def get_cloth_detail(row):
+def get_cloth_detail(row, item_variant=None):
 	weight = flt(row["used_weight"], 3)
+	secondary_entries = extract_managed_secondary_entries(row.get("secondary_quantities"), item_variant)
+	no_of_rolls = flt(secondary_entries[0]["qty"], 3) if secondary_entries else flt(row.get("no_of_rolls"), 3)
 	return {
 		"cloth_type": row["cloth_type"],
 		"colour": row["colour"],
@@ -148,7 +154,7 @@ def get_cloth_detail(row):
 		"weight": weight,
 		"used_weight": weight,
 		"balance_weight": 0,
-		"no_of_rolls": 0,
+		"no_of_rolls": no_of_rolls,
 		"no_of_bits": 0,
 		"end_bit_weight": 0,
 		"items_json": [],

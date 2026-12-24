@@ -8,9 +8,14 @@ from yrp.utils import get_variant_attr_details
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
 
 from essdee_yrp.bulk_work_order import new_work_order
-from essdee_yrp.cutting.compacting.add_lot import get_popup_rows, make_delivery_challan
+from essdee_yrp.cutting.compacting.add_lot import (
+	get_entered_secondary_quantities,
+	get_popup_rows,
+	make_delivery_challan,
+)
 from essdee_yrp.cutting.simple.add_lot import ensure_process_cost
 from essdee_yrp.cutting.simple.config import SIMPLE_CUTTING_WO_FIELD, check_simple_user
+from essdee_yrp.cutting.simple.secondary_uom import get_managed_secondary_rule
 from essdee_yrp.garment_work_order import (
 	_stitching_cloth_accessory_deliverables,
 	_validated_demands,
@@ -84,7 +89,10 @@ def create_process_work_order(
 	delivery_challan = None
 	if cint(make_dc):
 		quantities = get_dc_quantities(work_order, lot_doc, ipd, process, entered_rows, accessories)
-		delivery_challan = make_delivery_challan(work_order, from_location, quantities)
+		secondary_quantities = get_entered_secondary_quantities(accessories)
+		delivery_challan = make_delivery_challan(
+			work_order, from_location, quantities, secondary_quantities=secondary_quantities
+		)
 	return {
 		"lot": lot,
 		"work_order": work_order.name,
@@ -107,6 +115,7 @@ def get_piece_row(lot_doc, row):
 		"item_variant": source.item_variant,
 		"attributes": get_variant_attr_details(source.item_variant),
 		"balance": flt(row["qty"], 3),
+		"secondary_uoms": get_managed_secondary_rule(source.item_variant),
 	}
 
 

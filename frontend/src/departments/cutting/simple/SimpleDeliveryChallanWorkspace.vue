@@ -127,7 +127,7 @@
 									<thead><tr>
 										<th v-for="column in identityColumns(section.group)" :key="column.key">{{ column.label }}</th>
 									<template v-if="hasPrimaryAttribute(section.group)"><th v-for="value in primaryValues(section.group)" :key="value" class="erp-number delivery-challan-matrix__quantity-heading">{{ value }}</th></template>
-									<template v-else><th class="erp-number delivery-challan-matrix__pending-heading">Pending</th><th class="erp-number delivery-challan-matrix__quantity-heading">Deliver</th><th v-if="hasSecondaryQuantity(section.group)" class="erp-number">Secondary</th></template>
+									<template v-else><th class="erp-number delivery-challan-matrix__pending-heading">Pending</th><th class="erp-number delivery-challan-matrix__quantity-heading">Deliver</th><th v-if="hasSecondaryQuantity(section.group)" class="erp-number">{{ secondaryHeading(section.group) }}</th></template>
 										<th>Comments</th><th class="erp-number">Total</th><th>UOM</th>
 									</tr></thead>
 									<tbody>
@@ -137,14 +137,15 @@
 											<td v-for="value in primaryValues(section.group)" :key="value" class="erp-number delivery-challan-matrix__quantity delivery-challan-matrix__primary-cell">
 												<InputNumber :model-value="row.values[value].qty" :aria-label="matrixInputLabel('Deliver', section, row, value)" :min="0" :max-fraction-digits="3" :disabled="!canEditMatrixBlock(block.kind)" fluid @update:model-value="setDisplayQuantity(row, value, $event)" @input="setDisplayQuantity(row, value, $event.value)" />
 												<small>Pending {{ formatQty(pendingQuantity(row.values[value])) }}</small>
-												<div v-if="secondaryUom(row, value)" class="delivery-challan-matrix__secondary-inline"><InputNumber :model-value="row.values[value].secondary_qty" :aria-label="matrixInputLabel('Secondary quantity for', section, row, value, secondaryUom(row, value))" :min="0" :max-fraction-digits="3" :disabled="!canEditSecondaryQuantity(block.kind)" fluid @update:model-value="setDisplaySecondaryQuantity(row, value, $event)" @input="setDisplaySecondaryQuantity(row, value, $event.value)" /><span><DocumentLink doctype="UOM" :name="secondaryUom(row, value)" :label="secondaryUom(row, value)" /></span></div>
+												<div v-if="secondaryUom(row, value)" class="delivery-challan-matrix__secondary-inline"><SecondaryQtyInputs :cell="row.values[value]" :item-rule="row.secondary_uoms" :fallback-uom="secondaryUom(row, value)" :label="matrixInputLabel('Secondary quantity for', section, row, value)" :disabled="!canEditSecondaryQuantity(block.kind)" :require-mandatory="Number(row.values[value].qty) > 0" @update="setDisplaySecondaryQuantities(row, value, $event)" /></div>
 											</td>
 										</template>
 										<template v-else>
 											<td class="erp-number delivery-challan-matrix__pending">{{ formatQty(pendingQuantity(row.values.default)) }}</td>
 											<td class="erp-number delivery-challan-matrix__quantity"><InputNumber :model-value="row.values.default.qty" :aria-label="matrixInputLabel('Deliver', section, row, 'default')" :min="0" :max-fraction-digits="3" :disabled="!canEditMatrixBlock(block.kind)" fluid @update:model-value="setDisplayQuantity(row, 'default', $event)" @input="setDisplayQuantity(row, 'default', $event.value)" /></td>
 											<td v-if="hasSecondaryQuantity(section.group)" class="erp-number delivery-challan-matrix__secondary">
-												<InputNumber :model-value="row.values.default.secondary_qty" :aria-label="matrixInputLabel('Secondary quantity for', section, row, 'default', secondaryUom(row, 'default'))" :min="0" :max-fraction-digits="3" :disabled="!canEditSecondaryQuantity(block.kind)" fluid @update:model-value="setDisplaySecondaryQuantity(row, 'default', $event)" @input="setDisplaySecondaryQuantity(row, 'default', $event.value)" /><small><DocumentLink doctype="UOM" :name="secondaryUom(row, 'default')" :label="secondaryUom(row, 'default')" /></small>
+												<SecondaryQtyInputs v-if="hasManagedSecondaryUom(row)" :cell="row.values.default" :item-rule="row.secondary_uoms" :fallback-uom="secondaryUom(row, 'default')" :label="matrixInputLabel('Secondary quantity for', section, row, 'default')" :disabled="!canEditSecondaryQuantity(block.kind)" :require-mandatory="Number(row.values.default.qty) > 0" @update="setDisplaySecondaryQuantities(row, 'default', $event)" />
+												<span v-else>—</span>
 											</td>
 										</template>
 											<td class="delivery-challan-matrix__comments"><InputText :model-value="row.comments" aria-label="Row comments" :disabled="!canEditMatrixBlock(block.kind)" @update:model-value="setDisplayComment(row, $event)" /></td><td class="erp-number delivery-challan-matrix__total">{{ formatQty(rowTotal(row)) }}</td>
@@ -226,7 +227,8 @@
 <script setup>
 import DocumentLink from "../../../components/common/DocumentLink.vue"
 import DocumentNameCopy from "../../../components/common/DocumentNameCopy.vue"
-import { groupItemsForDisplay, setAggregatedCellQuantity, setAggregatedItemField } from "../../../engine/stock/groupItemsForDisplay.js"
+import { groupItemsForDisplay, setAggregatedCellQuantity, setAggregatedItemField, setAggregatedSecondaryQuantities } from "../../../engine/stock/groupItemsForDisplay.js"
+import { secondaryQtyLabel } from "../../../engine/stock/secondaryQuantities.js"
 import InputText from "primevue/inputtext"
 import Checkbox from "primevue/checkbox"
 import Button from "primevue/button"
@@ -257,6 +259,7 @@ import DocumentConfirmationDialog from "../../../components/documents/DocumentCo
 import DocumentFieldGroupGrid from "../../../components/documents/DocumentFieldGroupGrid.vue"
 import DocumentOverview from "../../../components/documents/DocumentOverview.vue"
 import DocumentStatusBadge from "../../../components/documents/DocumentStatusBadge.vue"
+import SecondaryQtyInputs from "../../../components/stock/SecondaryQtyInputs.vue"
 import StockItemMatrix from "../../../components/stock/StockItemMatrix.vue"
 import { formatDisplayByFieldtype } from "../../../utils/dateFormat.js"
 import { attributeDisplay } from "../../../utils/attributeDisplay.js"
@@ -869,8 +872,13 @@ function conditionValue(fieldname) {
 }
 function primaryValues(group) { return group.primary_attribute_values?.length ? group.primary_attribute_values : ["default"] }
 function hasPrimaryAttribute(group) { return Boolean(group.primary_attribute && primaryValues(group).some((value) => value !== "default")) }
-function secondaryUom(row, value) { return String(row.values?.[value]?.secondary_uom || row.secondary_uom || "").trim() }
-function hasSecondaryQuantity(group) { return (group.items || []).some((row) => primaryValues(group).some((value) => Boolean(secondaryUom(row, value)))) }
+function hasManagedSecondaryUom(row) { return Boolean(row?.secondary_uoms?.mandatory?.length) }
+function secondaryUom(row, value) {
+	if (!hasManagedSecondaryUom(row)) return ""
+	return String(row.secondary_uoms.mandatory[0] || row.values?.[value]?.secondary_uom || row.secondary_uom || "").trim()
+}
+function hasSecondaryQuantity(group) { return (group.items || []).some((row) => hasManagedSecondaryUom(row)) }
+function secondaryHeading(group) { return secondaryQtyLabel((group.items || []).flatMap((row) => (hasManagedSecondaryUom(row) ? row.secondary_uoms.mandatory : []))) }
 function logicalRowCount(groups) { return (groups || []).reduce((total, group) => total + (group.items?.length || 0), 0) }
 function rowKey(row, index) { return [row.item_variant || row.name, row.row_index, row.received_type, row.delivery_challan_item, index].filter((value) => value !== undefined && value !== "").join("-") }
 function matrixInputLabel(action, section, row, value, uom = "") {
@@ -906,7 +914,7 @@ function tableTotals(section) { return getTableTotals(section.items, primaryValu
 function hasSecondaryForValue(section, value) { return section.items.some((row) => secondaryUom(row, value)) }
 function secondaryUnit(section, value) { return section.items.map((row) => secondaryUom(row, value)).find(Boolean) || "" }
 function formatTotalQty(value) { return value === null ? "—" : formatQty(value) }
-function setDisplaySecondaryQuantity(row, value, quantity) { setAggregatedCellQuantity(row, value, quantity, "secondary_qty"); markDirty() }
+function setDisplaySecondaryQuantities(row, value, entries) { setAggregatedSecondaryQuantities(row, value, entries); markDirty() }
 function setDisplayComment(row, comment) { setAggregatedItemField(row, "comments", comment); markDirty() }
 function itemSections(groups) {
 	return groupItemsForDisplay(groups).flatMap((group, groupIndex) => {

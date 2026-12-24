@@ -4,6 +4,15 @@ from frappe.utils import flt, nowdate, nowtime
 from yrp.stock.dimensions import get_dimension_fieldnames
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import _get_warehouse_for_supplier
 
+from essdee_yrp.cutting.simple.secondary_uom import (
+	apply_managed_secondary_to_row,
+	format_secondary_entries,
+	get_bucket_secondary_balances,
+	get_managed_secondary_rule,
+	sum_secondary_entries,
+)
+from essdee_yrp.secondary_uom.rule import set_secondary_quantities
+
 QTY_PRECISION = 6
 DISPLAY_PRECISION = 3
 
@@ -61,6 +70,26 @@ def query_positive_lot_stock(warehouse, lots, item=None):
 		row["qty"] = flt(row.qty, QTY_PRECISION)
 		stock_uom = frappe.get_cached_value("Item", row.item, "stock_uom")
 		row["uom"] = stock_uom or row.uom
+		rule = get_managed_secondary_rule(row.item)
+		extra_dims = {
+			field: row.get(field)
+			for field in dim_fields
+			if field not in ("lot", "received_type") and row.get(field) is not None
+		}
+		balances = (
+			get_bucket_secondary_balances(
+				row.item,
+				warehouse,
+				lot=row.get("lot"),
+				received_type=row.get("received_type"),
+				extra_dimensions=extra_dims,
+			)
+			if rule
+			else []
+		)
+		row["secondary_uoms"] = rule
+		row["secondary_balances"] = balances
+		row["secondary_balance_display"] = format_secondary_entries(balances)
 	return rows
 
 
@@ -78,15 +107,26 @@ def summarize_reducible_items(rows):
 				"uom": row.get("uom") or "",
 				"total_qty": 0.0,
 				"lots": set(),
+				"secondary_uoms": row.get("secondary_uoms"),
+				"_secondary_lists": [],
 			},
 		)
 		entry["total_qty"] = flt(entry["total_qty"] + flt(row["qty"]), DISPLAY_PRECISION)
 		if row.get("lot"):
 			entry["lots"].add(row["lot"])
+		if row.get("secondary_balances"):
+			entry["_secondary_lists"].append(row["secondary_balances"])
 	items = []
 	for entry in by_item.values():
 		lots = sorted(entry.pop("lots"))
-		items.append({**entry, "lots": lots, "lot_count": len(lots)})
+		sec_rule = entry.pop("secondary_uoms", None)
+		sec_totals = sum_secondary_entries(entry.pop("_secondary_lists"))
+		summary = {**entry, "lots": lots, "lot_count": len(lots)}
+		if sec_rule:
+			summary["secondary_uoms"] = sec_rule
+			summary["secondary_totals"] = sec_totals
+			summary["secondary_total_display"] = format_secondary_entries(sec_totals)
+		items.append(summary)
 	return sorted(items, key=lambda row: row["item"])
 
 
@@ -110,8 +150,14 @@ def get_reducible_items(warehouse, lots):
 	}
 
 
-def build_stock_update_rows(rows, dim_fields):
+def build_stock_update_rows(rows, dim_fields, secondary_overrides=None):
 	"""Convert live positive SLE rows into YRP Stock Update Detail dicts that zero out each bucket."""
+	overrides = {}
+	for entry in frappe.parse_json(secondary_overrides) or [] if isinstance(secondary_overrides, str | list) else []:
+		if not isinstance(entry, dict):
+			continue
+		key = (entry.get("lot") or "", entry.get("received_type") or "")
+		overrides[key] = entry.get("secondary_quantities")
 	details = []
 	for row in rows:
 		qty = flt(row["qty"], QTY_PRECISION)
@@ -124,12 +170,19 @@ def build_stock_update_rows(rows, dim_fields):
 		}
 		for field in dim_fields:
 			detail[field] = row.get(field)
+		if row.get("secondary_uoms"):
+			key = (row.get("lot") or "", row.get("received_type") or "")
+			entered = apply_managed_secondary_to_row(detail, overrides.get(key), row["item"])
+			if not entered:
+				positive = [entry for entry in (row.get("secondary_balances") or []) if flt(entry.get("qty")) > 0]
+				if positive:
+					set_secondary_quantities(detail, positive)
 		details.append(detail)
 	return details
 
 
 @frappe.whitelist(methods=["POST"])
-def reduce_lot_stock(warehouse, lots, item, supplier=None, comments=None):
+def reduce_lot_stock(warehouse, lots, item, supplier=None, comments=None, secondary_quantities=None):
 	"""Reduce stock of `item` to zero across all selected `lots` at `warehouse` via YRP Stock Update."""
 	frappe.has_permission("YRP Stock Update", "create", throw=True)
 	frappe.has_permission("YRP Stock Update", "submit", throw=True)
@@ -140,7 +193,7 @@ def reduce_lot_stock(warehouse, lots, item, supplier=None, comments=None):
 	selected_lots = parse_lots(lots)
 	dim_fields = get_dimension_fieldnames()
 	rows = query_positive_lot_stock(warehouse, selected_lots, item=item)
-	details = build_stock_update_rows(rows, dim_fields)
+	details = build_stock_update_rows(rows, dim_fields, secondary_overrides=secondary_quantities)
 	if not details:
 		frappe.throw(
 			_("No positive stock found for {0} in the selected lots at {1}.").format(item, warehouse)

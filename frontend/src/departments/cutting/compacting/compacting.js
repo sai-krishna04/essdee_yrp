@@ -1,3 +1,5 @@
+import { hasSecondaryQuantity, secondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
+
 /** Popup rows for the lot's deliverables, each with an empty quantity box. */
 export function deliverableRows(deliverables) {
 	return (deliverables || []).map((row) => ({ ...row, qty: null }))
@@ -9,9 +11,19 @@ export function canSaveCompactingLot(lot, fromLocation, supplier, rows) {
 	return Boolean(lot && fromLocation && supplier) && quantities.some((qty) => qty > 0) && quantities.every((qty) => qty >= 0)
 }
 
-/** Server payload: each deliverable's key and its entered quantity. */
+/** Server payload: each deliverable's key, entered quantity and any Manage Stock secondary quantities. */
 export function quantityPayload(rows) {
-	return (rows || []).map((row) => ({ item_variant: row.item_variant, set_combination: row.set_combination, qty: Number(row.qty) || 0 }))
+	return (rows || []).map((row) => {
+		const secondary = row?.secondary_uoms?.mandatory?.length && hasSecondaryQuantity(row)
+			? secondaryEntries(row, row.secondary_uoms)
+			: undefined
+		return {
+			item_variant: row.item_variant,
+			set_combination: row.set_combination,
+			qty: Number(row.qty) || 0,
+			...(secondary ? { secondary_quantities: secondary } : {}),
+		}
+	})
 }
 
 export function createdDetail(result) {

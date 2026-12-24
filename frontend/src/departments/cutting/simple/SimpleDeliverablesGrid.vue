@@ -20,6 +20,16 @@
 								<div v-if="line.cells[column]" class="simple-grid__entry">
 									<span class="simple-grid__needed"><strong>{{ formatNumber(line.cells[column].required_qty) }}</strong> bal {{ section.uom || "Pcs" }}</span>
 									<InputNumber v-model="line.cells[column].qty" :disabled="disabled" :min="0" :max-fraction-digits="3" :use-grouping="false" input-class="simple-grid__input" :aria-label="`Quantity of ${section.item} ${line.label} ${column}, ${line.cells[column].required_qty} balance`" />
+									<div v-if="hasManagedSecondaryUom(line.cells[column])" class="simple-grid__secondary">
+										<SecondaryQtyInputs
+											:cell="line.cells[column]"
+											:item-rule="line.cells[column].secondary_uoms"
+											:disabled="disabled"
+											:require-mandatory="Number(line.cells[column].qty) > 0"
+											:label="`Secondary quantity for ${section.item} ${line.label} ${column}`"
+											@update="setSecondaryEntries(line.cells[column], $event)"
+										/>
+									</div>
 								</div>
 								<span v-else class="simple-grid__empty">—</span>
 							</td>
@@ -34,7 +44,9 @@
 <script setup>
 /** Size-grid sections (from quantityGrid) with a quantity box per cell under its balance. */
 import InputNumber from "primevue/inputnumber"
-import { formatNumber } from "./simpleCutting.js"
+import SecondaryQtyInputs from "../../../components/stock/SecondaryQtyInputs.vue"
+import { setSecondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
+import { formatNumber, hasManagedSecondaryUom } from "./simpleCutting.js"
 
 defineProps({ sections: { type: Array, default: () => [] }, disabled: { type: Boolean, default: false } })
 </script>
@@ -55,6 +67,8 @@ defineProps({ sections: { type: Array, default: () => [] }, disabled: { type: Bo
 .simple-grid__needed strong { color: var(--erp-text); }
 .simple-grid__empty { color: var(--erp-text-muted); }
 .simple-grid :deep(.simple-grid__input) { width: 80px; text-align: center; }
+.simple-grid__secondary { width: 120px; }
+.simple-grid__secondary :deep(.p-inputnumber-input) { width: 100%; text-align: center; }
 .simple-grid--plain .simple-grid__table thead th,
 .simple-grid--plain .simple-grid__cell { text-align: left; }
 .simple-grid--plain .simple-grid__entry { justify-items: start; }

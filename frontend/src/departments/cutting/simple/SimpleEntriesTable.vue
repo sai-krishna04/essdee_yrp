@@ -16,7 +16,10 @@
 						<td>{{ colourLabel(entry) }}</td>
 						<td><span v-for="row in entry.sizes || []" :key="row.size" class="simple-entries__size">{{ row.size }} × {{ formatNumber(row.qty) }}</span></td>
 						<td>{{ (entry.panels || []).join(", ") }}</td>
-						<td class="erp-number">{{ Number(entry.fabric_kg) ? formatNumber(entry.fabric_kg, 2) : "—" }}</td>
+						<td class="erp-number">
+							{{ Number(entry.fabric_kg) ? formatNumber(entry.fabric_kg, 2) : "—" }}
+							<small v-if="entry.fabric_secondary_display" class="simple-entries__secondary">{{ entry.fabric_secondary_display }}</small>
+						</td>
 						<td><DocumentLink v-if="entry.grn" doctype="YRP Goods Received Note" :name="entry.grn" /><template v-else>—</template></td>
 						<td>
 							<Button v-if="canCancelEntry(entry)" label="Cancel" size="small" severity="danger" outlined @click="confirm(entry, index + 1)" />
@@ -95,4 +98,5 @@ async function cancelEntry() {
 <style scoped>
 .simple-entries { display: grid; gap: 10px; }
 .simple-entries__size { display: block; white-space: nowrap; }
+.simple-entries__secondary { display: block; color: var(--erp-text-muted); font-size: var(--erp-font-size-min); white-space: nowrap; }
 </style>

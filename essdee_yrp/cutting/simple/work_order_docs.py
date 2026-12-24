@@ -3,19 +3,27 @@ from math import floor
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
-from yrp.stock.save_stock_items import group_items_for_ui
 from yrp.utils import get_variant_attr_details
 
 from essdee_yrp.api.supplier_warehouse import get_single_location_options
-from essdee_yrp.cutting.compacting.add_lot import get_popup_rows, make_delivery_challan
+from essdee_yrp.cutting.compacting.add_lot import (
+	get_entered_secondary_quantities,
+	get_popup_rows,
+	make_delivery_challan,
+)
 from essdee_yrp.cutting.simple.config import check_simple_user
 from essdee_yrp.cutting.simple.process_work_order import (
 	get_lot_and_ipd,
 	get_process_deliverables,
 	is_panel,
 )
+from essdee_yrp.cutting.simple.secondary_uom import (
+	apply_managed_secondary_to_row,
+	get_managed_secondary_rule,
+)
 from essdee_yrp.item_matrix import _canonical_json
 from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
+from essdee_yrp.secondary_uom.editor import group_items_for_ui
 from essdee_yrp.work_order_actions import get_delivery_challan_defaults, get_goods_received_note_defaults
 
 GRN_DOCTYPE = "YRP Goods Received Note"
@@ -76,6 +84,7 @@ def compute_wo_pending_pieces(wo, lot_doc, ipd, pending_by_key):
 				"item_variant": detail.item_variant,
 				"attributes": get_variant_attr_details(detail.item_variant),
 				"balance": flt(min(pending_qty, planned_qty), 3),
+				"secondary_uoms": get_managed_secondary_rule(detail.item_variant),
 			}
 		)
 	return rows
@@ -211,6 +220,7 @@ def create_work_order_dc(work_order, from_location, pieces=None, accessories=Non
 	parsed_items = frappe.parse_json(items) if items else None
 	if parsed_items:
 		quantities = build_direct_quantities(parsed_items)
+		secondary_quantities = get_entered_secondary_quantities(parsed_items)
 	else:
 		parsed_pieces = frappe.parse_json(pieces) or []
 		entered_pieces = []
@@ -236,8 +246,11 @@ def create_work_order_dc(work_order, from_location, pieces=None, accessories=Non
 				quantities[key] = quantities.get(key, 0.0) + qty
 		if not any(qty > 0 for qty in quantities.values()):
 			frappe.throw(_("Enter a quantity greater than 0 for at least one size or accessory."))
+		secondary_quantities = get_entered_secondary_quantities(accessories)
 
-	delivery_challan = make_delivery_challan(wo, from_location, quantities)
+	delivery_challan = make_delivery_challan(
+		wo, from_location, quantities, secondary_quantities=secondary_quantities
+	)
 	return {"delivery_challan": delivery_challan, "work_order": wo.name, "lot": wo.lot}
 
 
@@ -266,6 +279,7 @@ def get_work_order_grn_preview(work_order, delivery_challan=None):
 			"set_combination": _canonical_json(row.get("set_combination")),
 			"required_qty": max(0.0, flt(row.get("pending_quantity"), 3)),
 			"uom": row.get("uom") or "",
+			"secondary_uoms": get_managed_secondary_rule(row["item_variant"]),
 		}
 		for row in (defaults.get("items") or [])
 	]
@@ -300,6 +314,7 @@ def create_work_order_grn(work_order, delivery_location, receivables, delivery_c
 		frappe.throw(_("Select a submitted Delivery Challan for this rework Work Order."))
 
 	entered = build_direct_quantities(receivables)
+	secondary_map = get_entered_secondary_quantities(receivables)
 	defaults = get_goods_received_note_defaults(wo.name, delivery_challan or None)
 	rows = defaults.get("items") or []
 	unmatched = dict(entered)
@@ -307,6 +322,8 @@ def create_work_order_grn(work_order, delivery_location, receivables, delivery_c
 		key = (row.get("item_variant"), _canonical_json(row.get("set_combination")))
 		qty = unmatched.pop(key, 0.0)
 		row["quantity"] = qty
+		if qty > 0 and key in secondary_map:
+			apply_managed_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
 	if any(unmatched.values()):
 		frappe.throw(_("The Work Order's receivables changed. Close the popup and open it again."))
 

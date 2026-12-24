@@ -12,6 +12,7 @@
 							<th v-for="attribute in section.attributes" :key="attribute">{{ attribute }}</th>
 							<th class="erp-number">Required</th>
 							<th class="erp-number">DC Quantity</th>
+							<th v-if="sectionHasSecondary(section)" class="erp-number">{{ sectionSecondaryHeading(section) }}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -19,6 +20,17 @@
 							<td v-for="attribute in section.attributes" :key="attribute">{{ row.attributes?.[attribute] || "—" }}</td>
 							<td class="erp-number"><strong>{{ row.required_qty }}</strong> {{ row.uom }}</td>
 							<td class="erp-number"><InputNumber v-model="row.qty" :min="0" :max-fraction-digits="3" :use-grouping="false" input-class="simple-number-input" :aria-label="`DC quantity of ${row.item_variant}`" /></td>
+							<td v-if="sectionHasSecondary(section)" class="erp-number compacting-matrix__secondary">
+								<SecondaryQtyInputs
+									v-if="hasManagedSecondary(row)"
+									:cell="row"
+									:item-rule="row.secondary_uoms"
+									:require-mandatory="Number(row.qty) > 0"
+									:label="`Secondary quantity for ${row.item_variant}`"
+									@update="setSecondaryEntries(row, $event)"
+								/>
+								<span v-else>—</span>
+							</td>
 						</tr>
 					</tbody>
 				</table>
@@ -32,10 +44,15 @@
 import InputNumber from "primevue/inputnumber"
 import { computed } from "vue"
 
+import SecondaryQtyInputs from "../../../components/stock/SecondaryQtyInputs.vue"
+import { secondaryQtyLabel, setSecondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
 import { deliverableSections } from "./compacting.js"
 
 const props = defineProps({ rows: { type: Array, default: () => [] } })
 const sections = computed(() => deliverableSections(props.rows))
+const hasManagedSecondary = (row) => Boolean(row?.secondary_uoms?.mandatory?.length)
+const sectionHasSecondary = (section) => (section.rows || []).some(hasManagedSecondary)
+const sectionSecondaryHeading = (section) => secondaryQtyLabel((section.rows || []).flatMap((row) => (hasManagedSecondary(row) ? row.secondary_uoms.mandatory : [])))
 </script>
 
 <style scoped>
@@ -45,4 +62,5 @@ const sections = computed(() => deliverableSections(props.rows))
 .compacting-matrix__header strong { color: var(--erp-text); font-size: var(--erp-font-size-md); font-weight: 700; }
 .compacting-matrix__header span { padding: 3px 7px; color: var(--erp-text-muted); font-size: var(--erp-font-size-min); font-weight: 700; background: var(--erp-surface); border: 1px solid var(--erp-border); border-radius: var(--erp-pill-radius); }
 .compacting-matrix__table :is(th, td) { padding-top: 7px; padding-bottom: 7px; white-space: nowrap; }
+.compacting-matrix__secondary { min-width: 140px; }
 </style>
