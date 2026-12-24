@@ -33,6 +33,7 @@ def close_work_order(
 	close_remarks=None,
 	no_stock_reduce=None,
 	keep_remaining_by_row=None,
+	keep_secondary_by_row=None,
 ):
 	"""Close with full actual excess usage or fail without clipping stock."""
 	from yrp.stock.stock_ledger import enqueue_voucher_repost
@@ -89,8 +90,15 @@ def close_work_order(
 	keep_map = frappe.parse_json(keep_remaining_by_row) if isinstance(keep_remaining_by_row, str) else (keep_remaining_by_row or {})
 	if not isinstance(keep_map, dict):
 		keep_map = {}
+	keep_secondary_map = (
+		frappe.parse_json(keep_secondary_by_row)
+		if isinstance(keep_secondary_by_row, str)
+		else (keep_secondary_by_row or {})
+	)
+	if not isinstance(keep_secondary_map, dict):
+		keep_secondary_map = {}
 	no_stock_reduce_flag = bool(cint(doc.get("no_stock_reduce")))
-	skip_stock_reduce = no_stock_reduce_flag and not keep_map
+	skip_stock_reduce = no_stock_reduce_flag and not keep_map and not keep_secondary_map
 
 	entries = []
 	excess_plans = []
@@ -169,7 +177,10 @@ def close_work_order(
 			bucket_balance["qty"] -= reduce_stock_qty
 
 		if entries or not no_stock_reduce_flag:
-			ledger_result = make_sl_entries(entries, return_details=True, force_inline=True)
+			sle_kwargs = {"return_details": True, "force_inline": True}
+			if keep_secondary_map:
+				sle_kwargs["keep_secondary_by_detail"] = keep_secondary_map
+			ledger_result = make_sl_entries(entries, **sle_kwargs)
 			for plan in excess_plans:
 				detail = ledger_result["entries"].get(plan["result_key"])
 				if not detail:

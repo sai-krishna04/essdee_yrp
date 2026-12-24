@@ -48,7 +48,7 @@ COPIED_FIELDS = (
 ROW_QUANTITY_FIELDS = ("quantity", "delivered_quantity", "qty")
 
 
-def make_secondary_entries(sle_name, paired=None, allow_negative=False):
+def make_secondary_entries(sle_name, paired=None, allow_negative=False, keep_secondary=None):
 	"""Write one secondary entry per Manage Stock UOM a posted Stock Ledger Entry moves.
 
 	paired holds the outgoing leg's secondary entries of the same internal transfer.
@@ -62,7 +62,7 @@ def make_secondary_entries(sle_name, paired=None, allow_negative=False):
 	paired_by_uom = {entry.secondary_uom: entry for entry in paired or []}
 	# A close takes the Work Order's own leftover, never the Deliverable row's planned qty.
 	if is_close_write_off(sle):
-		movements = get_outgoing_movements(sle, managed)
+		movements = get_outgoing_movements(sle, managed, keep_secondary=keep_secondary)
 	else:
 		movements = get_voucher_movements(sle, managed, paired_by_uom)
 	return [
@@ -126,11 +126,12 @@ def get_row_movements(sle):
 	]
 
 
-def get_outgoing_movements(sle, uoms):
+def get_outgoing_movements(sle, uoms, keep_secondary=None):
 	"""Take out each UOM's secondary balance in proportion to the stock qty going out.
 
 	A Work Order close or GRN takes from what the Work Order's own vouchers left there instead;
-	one that empties the stock takes everything.
+	one that empties the stock takes everything. When `keep_secondary` specifies a UOM -> qty
+	map to retain at the unit (e.g. Simple Cutting Close Cutting), only `balance - keep_qty` is written off.
 	"""
 	stock_before = flt(sle.qty_after_transaction) - flt(sle.qty)
 	if stock_before <= 0:
@@ -143,7 +144,11 @@ def get_outgoing_movements(sle, uoms):
 		balance = get_secondary_balance(frappe._dict(sle, secondary_uom=uom), sle.posting_datetime)
 		if balance <= 0:
 			continue
-		qty = min(get_own(uom), balance) if get_own else balance * share
+		if keep_secondary is not None:
+			keep_qty = max(flt(keep_secondary.get(uom), 3), 0)
+			qty = max(flt(balance - keep_qty, 3), 0)
+		else:
+			qty = min(get_own(uom), balance) if get_own else balance * share
 		if qty:
 			movements.append(frappe._dict(uom=uom, qty=-qty, reconciled_qty=None))
 	return movements
@@ -372,7 +377,12 @@ def throw_secondary_shortage(entry, row, available, needed):
 
 
 def make_sl_entries(
-	sl_entries, cancel=False, allow_negative_stock=False, return_details=False, force_inline=False
+	sl_entries,
+	cancel=False,
+	allow_negative_stock=False,
+	return_details=False,
+	force_inline=False,
+	keep_secondary_by_detail=None,
 ):
 	"""yrp's make_sl_entries, then the secondary entries of each voucher it posted or cancelled."""
 	from yrp.stock import stock_ledger
@@ -389,7 +399,12 @@ def make_sl_entries(
 		if cancel:
 			cancel_secondary_entries(voucher_type, voucher_no, allow_negative=allow_negative_stock)
 		else:
-			post_voucher_secondary_entries(voucher_type, voucher_no, allow_negative=allow_negative_stock)
+			post_voucher_secondary_entries(
+				voucher_type,
+				voucher_no,
+				allow_negative=allow_negative_stock,
+				keep_secondary_by_detail=keep_secondary_by_detail,
+			)
 	return result
 
 
@@ -440,13 +455,15 @@ def get_restored_secondary_quantities(stock_ledger_entry):
 	return [{"uom": entry.secondary_uom, "qty": -flt(entry.qty)} for entry in moved]
 
 
-def post_voucher_secondary_entries(voucher_type, voucher_no, allow_negative=False):
+def post_voucher_secondary_entries(
+	voucher_type, voucher_no, allow_negative=False, keep_secondary_by_detail=None
+):
 	"""Write secondary entries for the voucher's posted SLEs that have none; an incoming transfer leg reuses its outgoing leg's."""
 	filters = {"voucher_type": voucher_type, "voucher_no": voucher_no, "is_cancelled": 0}
 	sles = frappe.get_all(
 		"YRP Stock Ledger Entry",
 		filters=filters,
-		fields=["name", "item", "qty", "creation", "paired_stock_ledger_entry"],
+		fields=["name", "item", "qty", "creation", "paired_stock_ledger_entry", "voucher_detail_no"],
 		order_by="creation asc, name asc",
 	)
 	managed_sles = [sle for sle in sles if get_variant_secondary_uoms(sle.item).mandatory]
@@ -457,6 +474,7 @@ def post_voucher_secondary_entries(voucher_type, voucher_no, allow_negative=Fals
 		managed_sles,
 		key=lambda sle: (0 if flt(sle.qty) < 0 else 1, str(sle.get("creation") or ""), sle.get("name") or ""),
 	)
+	keep_map = keep_secondary_by_detail or {}
 	for sle in ordered:
 		if sle.name in written:
 			continue
@@ -467,7 +485,10 @@ def post_voucher_secondary_entries(voucher_type, voucher_no, allow_negative=Fals
 				filters={"stock_ledger_entry": sle.paired_stock_ledger_entry, "is_cancelled": 0},
 				fields=["name", "secondary_uom", "qty"],
 			)
-		make_secondary_entries(sle.name, paired=paired, allow_negative=allow_negative)
+		keep_secondary = keep_map.get(sle.voucher_detail_no) if sle.voucher_detail_no in keep_map else None
+		make_secondary_entries(
+			sle.name, paired=paired, allow_negative=allow_negative, keep_secondary=keep_secondary
+		)
 
 
 def cancel_secondary_entries(voucher_type, voucher_no, allow_negative=False):

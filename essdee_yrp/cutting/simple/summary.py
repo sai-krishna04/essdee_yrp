@@ -284,6 +284,7 @@ def get_close_rows(lot, work_order):
 				"balance_at_unit": flt(stock.get(row.item_variant), 3),
 				"attributes": get_variant_attr_details(row.item_variant),
 				"secondary_uoms": rule,
+				"secondary_balances": sec_balance_entries,
 				"secondary_delivered_display": format_secondary_entries(delivered_secondary.get(row.item_variant)),
 				"secondary_balance_display": format_secondary_entries(sec_balance_entries),
 			}
