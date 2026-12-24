@@ -18,9 +18,8 @@ def onload(doc, method=None):
 	preserve_dynamic_packing_completion_piece_uom(doc)
 	preserve_dynamic_packing_dispatch_piece_uom(doc)
 
-	from yrp.stock.save_stock_items import group_items_for_ui
-
 	from essdee_yrp.item_matrix import normalize_item_matrix_row_indexes
+	from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 	doc.set_onload(
 		"item_details",
@@ -46,6 +45,12 @@ def before_validate(doc, method=None):
 		"GRN Completion",
 	):
 		frappe.throw(_("Purpose {0} is not valid for a Cut Panel Movement").format(doc.purpose))
+	if doc.get("material_request"):
+		from essdee_yrp.fabric_store.documents.material_request import (
+			validate_stock_entry_against_material_request,
+		)
+
+		validate_stock_entry_against_material_request(doc)
 
 
 def validate(doc, method=None):
@@ -311,6 +316,12 @@ def _get_dispatch_row_source(doc, row, sources):
 
 def before_submit(doc, method=None):
 	validate_transit_receipt(doc)
+	if doc.get("material_request"):
+		from essdee_yrp.fabric_store.documents.material_request import (
+			validate_stock_entry_against_material_request,
+		)
+
+		validate_stock_entry_against_material_request(doc)
 	if doc.against not in ("SD YRP Finishing Plan", "SD YRP Finishing Plan Dispatch"):
 		return
 	if doc.against == "SD YRP Finishing Plan Dispatch" and doc.purpose != "Material Issue":

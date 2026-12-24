@@ -14,10 +14,6 @@ from frappe import _
 from frappe.model import get_permitted_fields
 from frappe.utils import cint, flt, nowdate, nowtime
 from yrp.stock.api import get_stock_dimensions_for_ui
-from yrp.stock.save_stock_items import (
-	group_items_for_ui,
-	ungroup_items_from_ui,
-)
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 	get_return_delivery_items,
 	make_dc_completion,
@@ -48,10 +44,17 @@ from essdee_yrp.fabric_store.documents.common import (
 from essdee_yrp.print_registry import get_document_print_formats
 from essdee_yrp.purchase.lot_cut_quantity import can_view_lot_cut_quantity
 from essdee_yrp.purchase_order_approval import is_approval_item
+from essdee_yrp.secondary_uom.editor import (
+	group_items_for_ui,
+	ungroup_items_from_ui,
+)
+from essdee_yrp.secondary_uom.returns import add_return_secondary_rules
+from essdee_yrp.secondary_uom.rule import clean_secondary_quantities
 from essdee_yrp.web_common import get_scoped_report_access, report_access_scope
 
 DOCUMENT_KEYS = {
 	"work_orders": "YRP Work Order",
+	"material_requests": "SD YRP Material Request",
 	"delivery_challans": "YRP Delivery Challan",
 	"goods_received_notes": "YRP Goods Received Note",
 	"purchase_orders": "Purchase Order",
@@ -82,6 +85,7 @@ SUPPORTED_DOCTYPES = set(
 
 SECTION_LABELS = {
 	"work_orders": _("Work Orders"),
+	"material_requests": _("Material Requests"),
 	"delivery_challans": _("Delivery Challans"),
 	"goods_received_notes": _("Goods Received Notes"),
 	"purchase_orders": _("Purchase Orders"),
@@ -204,6 +208,7 @@ STOCK_OPERATION_FIELDS = {
 		"purpose",
 		"against",
 		"against_id",
+		"material_request",
 		"posting_date",
 		"posting_time",
 		"edit_posting_date_and_time",
@@ -215,6 +220,7 @@ STOCK_OPERATION_FIELDS = {
 		"vehicle_no",
 		"terms_and_condition",
 		"additional_amount",
+		"sd_yrp_excess_from_purchase_order",
 		"comments",
 	},
 	"stock_reconciliation": {
@@ -694,6 +700,7 @@ def get_stock_operation_editor(operation: str, name: str | None = None, source_c
 
 	doctype = _require_supported_operation(operation)
 	frappe.has_permission("Item", ptype="read", throw=True)
+	default_dimensions = {}
 	if name:
 		doc = _get_supported_document(doctype, name)
 		frappe.has_permission(doctype, ptype="write", doc=doc, throw=True)
@@ -723,6 +730,17 @@ def get_stock_operation_editor(operation: str, name: str | None = None, source_c
 			}
 		)
 		item_groups = []
+		if operation == "stock_entry" and (source_context or {}).get("material_request"):
+			from essdee_yrp.fabric_store.documents.material_request import (
+				get_stock_entry_prefill_for_material_request,
+			)
+
+			mr_defaults, mr_groups, mr_dimensions = get_stock_entry_prefill_for_material_request(
+				source_context.get("material_request"), source_context=source_context
+			)
+			defaults.update({k: v for k, v in mr_defaults.items() if k in STOCK_OPERATION_FIELDS[operation]})
+			item_groups = mr_groups
+			default_dimensions = mr_dimensions
 		permissions = {
 			"can_create": True,
 			"can_write": False,
@@ -737,7 +755,7 @@ def get_stock_operation_editor(operation: str, name: str | None = None, source_c
 		"operation": operation,
 		"doctype": doctype,
 		"dimensions": _fabric_stock_dimensions(operation),
-		"default_dimensions": {},
+		"default_dimensions": default_dimensions,
 		"locked_dimensions": [],
 		"name": name,
 		"modified": doc.get("modified") if name else None,
@@ -827,7 +845,7 @@ def _transit_source(name):
 
 
 def _mapped_transit_receipt(source_name):
-	from yrp.yrp_stock.doctype.yrp_stock_entry.yrp_stock_entry import make_stock_in_entry
+	from essdee_yrp.secondary_uom.editor import make_stock_in_entry
 
 	return make_stock_in_entry(source_name)
 
@@ -869,6 +887,8 @@ def _set_transit_receipt_items(doc, item_details, source_name, mapped=None):
 		row.qty = quantity
 		if "secondary_qty" in requested:
 			row.secondary_qty = requested["secondary_qty"]
+		if requested.get("secondary_quantities"):
+			row.secondary_quantities = clean_secondary_quantities(requested["secondary_quantities"])
 		items.append(row.as_dict())
 	if not items:
 		frappe.throw(_("Add at least one receiving Item."))
@@ -1320,7 +1340,7 @@ def get_delivery_challan_return_editor(delivery_challan: str) -> dict:
 
 	doc = _get_supported_document("YRP Delivery Challan", delivery_challan)
 	frappe.has_permission("YRP Goods Received Note", ptype="create", throw=True)
-	data = get_return_delivery_items(delivery_challan)
+	data = add_return_secondary_rules(get_return_delivery_items(delivery_challan), delivery_challan)
 	return {
 		"delivery_challan": delivery_challan,
 		"items": data.get("items") or [],

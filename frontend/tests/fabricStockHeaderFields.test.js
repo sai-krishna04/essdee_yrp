@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 
 import { buildStockHeaderFields, clearMismatchedWarehouse, createSupplierAutofill, createWarehouseCheck } from "../src/departments/fabric-store/stockHeaderFields.js"
@@ -26,7 +27,7 @@ test("warehouse is unfiltered by supplier when no supplier is selected, like Des
 
 test("stock entry keeps each location before its warehouse with the paired filter", () => {
 	const fields = buildStockHeaderFields("stock_entry", { purpose: "Send to Warehouse", from_supplier: "A", to_supplier: "B" }, editor)
-	assert.deepEqual(names(fields), ["purpose", "from_supplier", "to_supplier", "from_warehouse", "to_warehouse", "skip_transit", "transfer_supplier", "vehicle_no", "terms_and_condition", "additional_amount", "comments"])
+	assert.deepEqual(names(fields), ["purpose", "from_supplier", "to_supplier", "from_warehouse", "to_warehouse", "skip_transit", "sd_yrp_excess_from_purchase_order", "transfer_supplier", "vehicle_no", "terms_and_condition", "additional_amount", "comments"])
 	assert.equal(field(fields, "from_warehouse").link_filters.supplier, "A")
 	assert.equal(field(fields, "to_warehouse").link_filters.supplier, "B")
 })
@@ -44,6 +45,19 @@ test("stock entry shows the Desk transport and remarks fields, Additional Amount
 test("protected completion entries show the added fields read-only", () => {
 	const fields = buildStockHeaderFields("stock_entry", { purpose: "DC Completion" }, { ...editor, protected_completion: true })
 	for (const fieldname of ["transfer_supplier", "vehicle_no", "terms_and_condition", "comments"]) assert.equal(field(fields, fieldname).read_only, true, fieldname)
+})
+
+test("stock entry offers an optional Excess from Purchase Order check for every purpose", () => {
+	for (const purpose of ["Material Issue", "Material Receipt", "Material Consumed", "Send to Warehouse", "Receive at Warehouse"]) {
+		const check = field(buildStockHeaderFields("stock_entry", { purpose }, editor), "sd_yrp_excess_from_purchase_order")
+		assert.deepEqual({ ...check }, { fieldname: "sd_yrp_excess_from_purchase_order", label: "Excess from Purchase Order", fieldtype: "Check", read_only: false }, purpose)
+	}
+	assert.equal(field(buildStockHeaderFields("stock_entry", { purpose: "DC Completion" }, { ...editor, protected_completion: true }), "sd_yrp_excess_from_purchase_order").read_only, true)
+	assert.equal(field(buildStockHeaderFields("stock_reconciliation", {}, editor), "sd_yrp_excess_from_purchase_order"), undefined)
+})
+
+test("new stock entry starts with Excess from Purchase Order unticked", () => {
+	assert.match(readFileSync(new URL("../src/departments/fabric-store/FabricStockOperationDialog.vue", import.meta.url), "utf8"), /additional_amount: 0, sd_yrp_excess_from_purchase_order: 0, comments: "" \}/)
 })
 
 test("changing supplier clears only a warehouse that does not belong to it", async () => {

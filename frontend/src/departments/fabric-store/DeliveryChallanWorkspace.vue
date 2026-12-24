@@ -120,14 +120,14 @@
 						<article v-for="section in itemSections(block.groups)" :key="section.key" class="delivery-challan-matrix__group">
 							<header>
 								<div><strong><DocumentLink doctype="Item" :name="section.name" :label="section.name || 'Unspecified item'" /></strong></div>
-								<label v-if="canEditMatrixBlock(block.kind)" class="delivery-challan-matrix__fill" :title="isTableFilled(section.items, primaryValues(section.group)) ? 'Untick to remove quantity' : 'Tick to fill pending quantity'"><Checkbox :model-value="isTableFilled(section.items, primaryValues(section.group))" binary :aria-label="`Fill quantity for ${section.name || 'item'}`" @update:model-value="fillTable(section, $event)" /><span>Fill quantity</span></label>
+								<label v-if="canFillSection(block.kind, section)" class="delivery-challan-matrix__fill" :title="isSectionFilled(block.kind, section) ? 'Untick to remove quantity' : 'Tick to fill pending quantity'"><Checkbox :model-value="isSectionFilled(block.kind, section)" binary :aria-label="`Fill quantity for ${section.name || 'item'}`" @update:model-value="fillTable(section, $event, block.kind)" /><span>Fill quantity</span></label>
 							</header>
 							<div v-synced-horizontal-scroll class="erp-table-wrap erp-pinned-table delivery-challan-matrix__scroll" role="region" :aria-label="`Delivery quantities for ${section.name || 'item'}`">
 								<table v-entry-table class="erp-data-table">
 									<thead><tr>
 										<th v-for="column in identityColumns(section.group)" :key="column.key">{{ column.label }}</th>
 									<template v-if="hasPrimaryAttribute(section.group)"><th v-for="value in primaryValues(section.group)" :key="value" class="erp-number delivery-challan-matrix__quantity-heading">{{ value }}</th></template>
-									<template v-else><th class="erp-number delivery-challan-matrix__pending-heading">Pending</th><th class="erp-number delivery-challan-matrix__quantity-heading">Deliver</th><th v-if="hasSecondaryQuantity(section.group)" class="erp-number">Secondary</th></template>
+									<template v-else><th class="erp-number delivery-challan-matrix__pending-heading">Pending</th><th class="erp-number delivery-challan-matrix__quantity-heading">Deliver</th><th v-if="hasSecondaryQuantity(section.group)" class="erp-number">{{ secondaryHeading(section.group) }}</th></template>
 										<th>Comments</th><th class="erp-number">Total</th><th>UOM</th>
 									</tr></thead>
 									<tbody>
@@ -135,19 +135,19 @@
 											<td v-for="column in identityColumns(section.group)" :key="column.key">{{ identityValue(row, column) }}</td>
 										<template v-if="hasPrimaryAttribute(section.group)">
 											<td v-for="value in primaryValues(section.group)" :key="value" class="erp-number delivery-challan-matrix__quantity delivery-challan-matrix__primary-cell">
-												<InputNumber :model-value="row.values[value].qty" :aria-label="matrixInputLabel('Deliver', section, row, value)" :min="0" :max-fraction-digits="3" :disabled="!canEditMatrixBlock(block.kind)" fluid @update:model-value="setDisplayQuantity(row, value, $event)" @input="setDisplayQuantity(row, value, $event.value)" />
+												<InputNumber :model-value="row.values[value].qty" :aria-label="matrixInputLabel('Deliver', section, row, value)" :min="0" :max-fraction-digits="3" :disabled="!canEditCellQuantity(block.kind, row.values[value])" :title="isCellCpmLocked(row.values[value]) ? 'Quantity locked by Cut Panel Movement' : undefined" fluid @update:model-value="setDisplayQuantity(row, value, $event)" @input="setDisplayQuantity(row, value, $event.value)" />
 												<small>Pending {{ formatQty(pendingQuantity(row.values[value])) }}</small>
-												<div v-if="secondaryUom(row, value)" class="delivery-challan-matrix__secondary-inline"><InputNumber :model-value="row.values[value].secondary_qty" :aria-label="matrixInputLabel('Secondary quantity for', section, row, value, secondaryUom(row, value))" :min="0" :max-fraction-digits="3" :disabled="!canEditSecondaryQuantity(block.kind)" fluid @update:model-value="setDisplaySecondaryQuantity(row, value, $event)" @input="setDisplaySecondaryQuantity(row, value, $event.value)" /><span><DocumentLink doctype="UOM" :name="secondaryUom(row, value)" :label="secondaryUom(row, value)" /></span></div>
+												<div v-if="secondaryUom(row, value)" class="delivery-challan-matrix__secondary-inline"><SecondaryQtyInputs :cell="row.values[value]" :item-rule="row.secondary_uoms" :fallback-uom="secondaryUom(row, value)" :label="matrixInputLabel('Secondary quantity for', section, row, value)" :disabled="!canEditSecondaryQuantity(block.kind)" :require-mandatory="Number(row.values[value].qty) > 0" @update="setDisplaySecondaryQuantities(row, value, $event)" /></div>
 											</td>
 										</template>
 										<template v-else>
 											<td class="erp-number delivery-challan-matrix__pending">{{ formatQty(pendingQuantity(row.values.default)) }}</td>
-											<td class="erp-number delivery-challan-matrix__quantity"><InputNumber :model-value="row.values.default.qty" :aria-label="matrixInputLabel('Deliver', section, row, 'default')" :min="0" :max-fraction-digits="3" :disabled="!canEditMatrixBlock(block.kind)" fluid @update:model-value="setDisplayQuantity(row, 'default', $event)" @input="setDisplayQuantity(row, 'default', $event.value)" /></td>
+											<td class="erp-number delivery-challan-matrix__quantity"><InputNumber :model-value="row.values.default.qty" :aria-label="matrixInputLabel('Deliver', section, row, 'default')" :min="0" :max-fraction-digits="3" :disabled="!canEditCellQuantity(block.kind, row.values.default)" :title="isCellCpmLocked(row.values.default) ? 'Quantity locked by Cut Panel Movement' : undefined" fluid @update:model-value="setDisplayQuantity(row, 'default', $event)" @input="setDisplayQuantity(row, 'default', $event.value)" /></td>
 											<td v-if="hasSecondaryQuantity(section.group)" class="erp-number delivery-challan-matrix__secondary">
-												<InputNumber :model-value="row.values.default.secondary_qty" :aria-label="matrixInputLabel('Secondary quantity for', section, row, 'default', secondaryUom(row, 'default'))" :min="0" :max-fraction-digits="3" :disabled="!canEditSecondaryQuantity(block.kind)" fluid @update:model-value="setDisplaySecondaryQuantity(row, 'default', $event)" @input="setDisplaySecondaryQuantity(row, 'default', $event.value)" /><small><DocumentLink doctype="UOM" :name="secondaryUom(row, 'default')" :label="secondaryUom(row, 'default')" /></small>
+												<SecondaryQtyInputs :cell="row.values.default" :item-rule="row.secondary_uoms" :fallback-uom="secondaryUom(row, 'default')" :label="matrixInputLabel('Secondary quantity for', section, row, 'default')" :disabled="!canEditSecondaryQuantity(block.kind)" :require-mandatory="Number(row.values.default.qty) > 0" @update="setDisplaySecondaryQuantities(row, 'default', $event)" />
 											</td>
 										</template>
-											<td class="delivery-challan-matrix__comments"><InputText :model-value="row.comments" aria-label="Row comments" :disabled="!canEditMatrixBlock(block.kind)" @update:model-value="setDisplayComment(row, $event)" /></td><td class="erp-number delivery-challan-matrix__total">{{ formatQty(rowTotal(row)) }}</td>
+											<td class="delivery-challan-matrix__comments"><InputText :model-value="row.comments" aria-label="Row comments" :disabled="!canEditRowComment(block.kind, section.group, row)" @update:model-value="setDisplayComment(row, $event)" /></td><td class="erp-number delivery-challan-matrix__total">{{ formatQty(rowTotal(row)) }}</td>
 											<td><DocumentLink doctype="UOM" :name="row.default_uom || row.uom" :label="row.default_uom || row.uom || '—'" /></td>
 										</tr>
 									</tbody>
@@ -224,9 +224,11 @@
 </template>
 
 <script setup>
+import { secondaryQtyLabel } from "../../engine/stock/secondaryQuantities.js"
 import DocumentLink from "../../components/common/DocumentLink.vue"
 import DocumentNameCopy from "../../components/common/DocumentNameCopy.vue"
-import { groupItemsForDisplay, setAggregatedCellQuantity, setAggregatedItemField } from "../../engine/stock/groupItemsForDisplay.js"
+import { groupItemsForDisplay, setAggregatedCellQuantity, setAggregatedItemField, setAggregatedSecondaryQuantities } from "../../engine/stock/groupItemsForDisplay.js"
+import SecondaryQtyInputs from "../../components/stock/SecondaryQtyInputs.vue"
 import InputText from "primevue/inputtext"
 import Checkbox from "primevue/checkbox"
 import Button from "primevue/button"
@@ -249,7 +251,7 @@ import {
 	saveDeliveryChallan,
 } from "../../api/fabricStore.js"
 import { searchLinkedDocument } from "../../api/frappe.js"
-import { deliveredQuantity, getTableTotals, isTableFilled, pendingQuantity, rowTotal, setTableQuantities } from "../../engine/stock/deliveryChallanTotals.js"
+import { deliveredQuantity, getTableTotals, pendingQuantity, rowTotal, setTableQuantities } from "../../engine/stock/deliveryChallanTotals.js"
 import { autofillSingleOptions, forgetAutofill } from "../../composables/useSingleOptionAutofill.js"
 import FormField from "../../components/common/FormField.vue"
 import DocumentActionStrip from "../../components/documents/DocumentActionStrip.vue"
@@ -384,7 +386,36 @@ function canEditMatrixBlock(kind) {
 }
 function canEditSecondaryQuantity(kind) {
 	if (!workspace.value.special_source?.read_only) return canEditMatrixBlock(kind)
-	return Boolean(canEditDraft.value && kind === "items" && workspace.value.special_source?.secondary_qty_editable)
+	if (!canEditDraft.value) return false
+	if (kind === "items") return Boolean(workspace.value.special_source?.secondary_qty_editable)
+	return Boolean(kind === "corrections" && workspace.value.special_source?.extra_items_editable)
+}
+function isCellCpmLocked(cell) {
+	return Boolean(cell?.cpm_locked)
+}
+function canEditCellQuantity(kind, cell) {
+	if (canEditMatrixBlock(kind)) return true
+	if (!canEditDraft.value || !workspace.value.special_source?.extra_items_editable) return false
+	if (kind === "corrections") return true
+	return !isCellCpmLocked(cell)
+}
+function canEditRowComment(kind, group, row) {
+	if (canEditMatrixBlock(kind)) return true
+	if (!canEditDraft.value || !workspace.value.special_source?.extra_items_editable) return false
+	if (kind === "corrections") return true
+	return primaryValues(group).some((value) => row.values?.[value] && !isCellCpmLocked(row.values[value]))
+}
+function canFillSection(kind, section) {
+	if (canEditMatrixBlock(kind)) return true
+	if (!canEditDraft.value || !workspace.value.special_source?.extra_items_editable) return false
+	return (section.items || []).some((row) => primaryValues(section.group).some((value) => canEditCellQuantity(kind, row.values?.[value])))
+}
+function isSectionFilled(kind, section) {
+	const cells = (section.items || []).flatMap((row) => primaryValues(section.group)
+		.map((value) => row.values?.[value])
+		.filter((cell) => cell && canEditCellQuantity(kind, cell)))
+	return cells.some((cell) => pendingQuantity(cell) > 0)
+		&& cells.every((cell) => Number(cell.qty || 0) === pendingQuantity(cell))
 }
 const visibleFields = computed(() => {
 	const result = new Map()
@@ -406,6 +437,7 @@ const visibleFields = computed(() => {
 		field.read_only ||= field.dependency_locked
 		if (source.fieldname === "from_warehouse") field.link_filters = { disabled: 0, supplier: form.from_location || "__unselected__" }
 		if (source.fieldname === "to_warehouse") field.link_filters = { disabled: 0, supplier: form.supplier || "__unselected__" }
+		if (source.fieldname === "source_lot" && form.lot) field.link_filters = { name: ["!=", form.lot] }
 		if (!canEdit.value && !hasDocumentDisplayValue(form[source.fieldname] ?? source.value)) continue
 		result.set(source.fieldname, field)
 	}
@@ -423,10 +455,10 @@ const primaryFieldGroups = computed(() => fieldGroups.value.filter((group) => ["
 const secondaryFieldGroups = computed(() => fieldGroups.value.filter((group) => !["document", "movement"].includes(group.key)))
 const afterMatrixFields = computed(() => visibleFields.value.filter((field) => afterMatrixFieldnames.has(field.fieldname)))
 const overviewDefinitions = [
-	{ key: "identity", label: "Document identity", description: "Source and production references", icon: "pi pi-id-card", fields: ["naming_series", "work_order", "purchase_order", "production_detail", "is_rework"] },
-	{ key: "movement", label: "Movement", description: "Dispatch route and destination", icon: "pi pi-truck", fields: ["from_location", "from_location_name", "from_warehouse", "from_address", "supplier", "supplier_name", "to_warehouse", "supplier_address"] },
+	{ key: "identity", label: "Document identity", description: "Source and production references", icon: "pi pi-id-card", fields: ["naming_series", "work_order", "purchase_order", "material_request", "production_detail", "is_rework"] },
+	{ key: "movement", label: "Movement", description: "Dispatch route and destination", icon: "pi pi-truck", fields: ["from_location", "from_location_name", "from_warehouse", "sd_yrp_material_request_time", "from_address", "supplier", "supplier_name", "to_warehouse", "supplier_address"] },
 	{ key: "schedule", label: "Logistics", description: "Posting and transport information", icon: "pi pi-calendar", fields: ["posting_date", "posting_time", "actual_date", "vehicle_no", "supplier_document_no"] },
-	{ key: "status", label: "Status & notes", description: "Dispatch controls and comments", icon: "pi pi-clipboard", fields: ["status", "includes_packing", "allow_non_bundle", "is_internal_unit", "transfer_complete", "letter_head", "comments"] },
+	{ key: "status", label: "Status & notes", description: "Dispatch controls and comments", icon: "pi pi-clipboard", fields: ["status", "includes_packing", "allow_non_bundle", "is_internal_unit", "transfer_complete", "letter_head", "comments", "fetch_from_other_lot", "source_lot", "other_lot_transfer"] },
 ]
 const overviewAdditionalDefinition = { key: "additional", label: "Additional details", description: "Other dispatch information", icon: "pi pi-ellipsis-h", wide: true }
 const overviewFields = computed(() => {
@@ -601,6 +633,7 @@ async function setField(fieldname, value) {
 		return
 	}
 	form[fieldname] = value
+	if (fieldname === "fetch_from_other_lot" && !Number(value)) form.source_lot = ""
 	if (locationAutofills[fieldname]) for (const field of Object.values(locationAutofills[fieldname].targets)) form[field] = ""
 	if (["posting_date", "posting_time"].includes(fieldname)) form.edit_posting_date_and_time = 1
 	markDirty()
@@ -716,6 +749,7 @@ async function save(submit) {
 	acting.value = submit ? "submit" : "save"
 	error.value = ""
 	try {
+		const hadTransfer = Boolean(workspace.value.record?.other_lot_transfer || form.other_lot_transfer)
 		const values = editingSubmitted.value
 			? submittedUpdateValues()
 			: {
@@ -730,7 +764,11 @@ async function save(submit) {
 		})
 		if (actionIsStale(sequence, requestedRouteName)) return
 		applyWorkspace(saved || {})
-		toast.add({ severity: "success", summary: submit ? "Delivery Challan submitted" : "Delivery Challan saved", detail: workspace.value.record?.name || "Your changes are saved.", life: 3500 })
+		const createdTransfer = !hadTransfer ? workspace.value.record?.other_lot_transfer : ""
+		const detail = createdTransfer
+			? `${workspace.value.record?.name || "Saved"} · Lot Transfer ${createdTransfer} completed.`
+			: workspace.value.record?.name || "Your changes are saved."
+		toast.add({ severity: "success", summary: submit ? "Delivery Challan submitted" : "Delivery Challan saved", detail, life: 3500 })
 		emit("changed", workspace.value)
 	} catch (reason) {
 		if (actionIsStale(sequence, requestedRouteName)) return
@@ -766,7 +804,14 @@ async function runCommand(command, payload = {}, destructive = false) {
 }
 const lifecycleConfirmTitle = computed(() => pendingLifecycleCommand.value === "submit" ? "Submit Delivery Challan?" : pendingLifecycleCommand.value === "cancel" ? "Cancel Delivery Challan?" : "Amend Delivery Challan?")
 const lifecycleConfirmLabel = computed(() => pendingLifecycleCommand.value === "submit" ? "Submit" : pendingLifecycleCommand.value === "cancel" ? "Cancel Delivery Challan" : "Create Amendment")
-const completionCancellationMessage = computed(() => (workspace.value?.related?.completion_entries || []).filter(entry => Number(entry.docstatus) === 1).map(entry => ` This also cancels DC Completion ${entry.name}.`).join(""))
+const completionCancellationMessage = computed(() => {
+	const parts = (workspace.value?.related?.completion_entries || [])
+		.filter((entry) => Number(entry.docstatus) === 1)
+		.map((entry) => ` This also cancels DC Completion ${entry.name}.`)
+	const lotTransfer = workspace.value?.record?.other_lot_transfer || form.other_lot_transfer
+	if (lotTransfer) parts.push(` This also cancels Lot Transfer ${lotTransfer}.`)
+	return parts.join("")
+})
 const lifecycleConfirmMessage = computed(() => pendingLifecycleCommand.value === "submit" ? `Permanently submit ${currentName.value}?` : pendingLifecycleCommand.value === "cancel" ? `Cancel ${currentName.value}? This keeps the document for audit and reverses its submitted effect.${completionCancellationMessage.value}` : `Create a new draft amendment from ${currentName.value}?`)
 function requestLifecycleAction(command) { pendingLifecycleCommand.value = command; lifecycleConfirmVisible.value = true }
 async function confirmLifecycleAction() { const command = pendingLifecycleCommand.value; lifecycleConfirmVisible.value = false; pendingLifecycleCommand.value = ""; if (command === "submit") await save(true); else if (command) await runCommand(command) }
@@ -810,9 +855,9 @@ const dcFieldGroups = [
 	{ key: "additional", eyebrow: "Additional", label: "Additional details", description: "Other permitted Delivery Challan fields." },
 ]
 const dcGroupFields = {
-	document: ["naming_series", "work_order", "purchase_order", "posting_date", "posting_time", "edit_posting_date_and_time", "actual_date", "production_detail", "allow_non_bundle"],
-	movement: ["from_location", "from_warehouse", "from_address", "from_address_details", "supplier", "to_warehouse", "supplier_address", "supplier_address_details"],
-	logistics: ["vehicle_no", "supplier_document_no", "letter_head", "comments"],
+	document: ["naming_series", "work_order", "purchase_order", "material_request", "posting_date", "posting_time", "edit_posting_date_and_time", "actual_date", "production_detail", "allow_non_bundle"],
+	movement: ["from_location", "from_warehouse", "sd_yrp_material_request_time", "from_address", "from_address_details", "supplier", "to_warehouse", "supplier_address", "supplier_address_details"],
+	logistics: ["vehicle_no", "supplier_document_no", "letter_head", "comments", "fetch_from_other_lot", "source_lot", "other_lot_transfer"],
 	controls: ["includes_packing", "additional_goods_value"],
 	transfer: ["is_internal_unit", "transfer_complete", "ste_transferred", "ste_transferred_percent"],
 }
@@ -870,12 +915,13 @@ function conditionValue(fieldname) {
 function primaryValues(group) { return group.primary_attribute_values?.length ? group.primary_attribute_values : ["default"] }
 function hasPrimaryAttribute(group) { return Boolean(group.primary_attribute && primaryValues(group).some((value) => value !== "default")) }
 function secondaryUom(row, value) { return String(row.values?.[value]?.secondary_uom || row.secondary_uom || "").trim() }
+function secondaryHeading(group) { return secondaryQtyLabel((group.items || []).flatMap((row) => row.secondary_uoms?.uoms?.length ? row.secondary_uoms.uoms : [secondaryUom(row, "default")])) }
 function hasSecondaryQuantity(group) { return (group.items || []).some((row) => primaryValues(group).some((value) => Boolean(secondaryUom(row, value)))) }
 function logicalRowCount(groups) { return (groups || []).reduce((total, group) => total + (group.items?.length || 0), 0) }
-function rowKey(row, index) { return [row.item_variant || row.name, row.row_index, row.received_type, row.delivery_challan_item, index].filter((value) => value !== undefined && value !== "").join("-") }
+function rowKey(row, index) { return [row.item_variant || row.name, row.fabric_type, row.row_index, row.received_type, row.delivery_challan_item, index].filter((value) => value !== undefined && value !== "").join("-") }
 function matrixInputLabel(action, section, row, value, uom = "") {
 	const item = section.name || row.item_variant || row.name || "item"
-	const context = [...Object.values(row.attributes || {}), value === "default" ? "" : value].filter(Boolean)
+	const context = [row.fabric_type, ...Object.values(row.attributes || {}), value === "default" ? "" : value].filter(Boolean)
 	return `${action} ${item}${context.length ? `, ${context.join(", ")}` : ""}${uom ? ` in ${uom}` : ""}`
 }
 function formatQty(value) { return Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 3 }) }
@@ -900,13 +946,22 @@ function normalizeGroups(groups) {
 	}
 	return normalized
 }
-function setDisplayQuantity(row, value, quantity) { setAggregatedCellQuantity(row, value, quantity); markDirty() }
-function fillTable(section, fill) { setTableQuantities(section.items, primaryValues(section.group), fill, setDisplayQuantity) }
+function setDisplayQuantity(row, value, quantity) {
+	if (isCellCpmLocked(row?.values?.[value])) return
+	setAggregatedCellQuantity(row, value, quantity)
+	markDirty()
+}
+function fillTable(section, fill, kind = "items") {
+	setTableQuantities(section.items, primaryValues(section.group), fill, (row, value, quantity) => {
+		if (!canEditCellQuantity(kind, row?.values?.[value])) return
+		setDisplayQuantity(row, value, quantity)
+	})
+}
 function tableTotals(section) { return getTableTotals(section.items, primaryValues(section.group)) }
 function hasSecondaryForValue(section, value) { return section.items.some((row) => secondaryUom(row, value)) }
 function secondaryUnit(section, value) { return section.items.map((row) => secondaryUom(row, value)).find(Boolean) || "" }
 function formatTotalQty(value) { return value === null ? "—" : formatQty(value) }
-function setDisplaySecondaryQuantity(row, value, quantity) { setAggregatedCellQuantity(row, value, quantity, "secondary_qty"); markDirty() }
+function setDisplaySecondaryQuantities(row, value, entries) { setAggregatedSecondaryQuantities(row, value, entries); markDirty() }
 function setDisplayComment(row, comment) { setAggregatedItemField(row, "comments", comment); markDirty() }
 function itemSections(groups) {
 	return groupItemsForDisplay(groups).flatMap((group, groupIndex) => {
@@ -922,7 +977,11 @@ function itemSections(groups) {
 	})
 }
 function identityColumns(group) {
-	const columns = (group.attributes || []).map((key) => ({ key, label: key, source: "attributes" }))
+	const columns = []
+	if ((group.items || []).some((row) => Boolean(row.fabric_type))) {
+		columns.push({ key: "fabric_type", label: "Fabric Type", source: "entry" })
+	}
+	for (const key of group.attributes || []) columns.push({ key, label: key, source: "attributes" })
 	const dimensions = []
 	for (const row of group.items || []) {
 		for (const key of Object.keys(row.dimensions || {})) if (key !== "lot" && !dimensions.includes(key)) dimensions.push(key)
@@ -931,7 +990,11 @@ function identityColumns(group) {
 	return columns.filter((column, index, values) => values.findIndex((entry) => entry.key === column.key) === index)
 }
 function identityValue(row, column) {
-	const value = column.source === "dimensions" ? row.dimensions?.[column.key] : attributeDisplay(row, column.key)
+	const value = column.source === "dimensions"
+		? row.dimensions?.[column.key]
+		: column.source === "entry"
+			? row[column.key]
+			: attributeDisplay(row, column.key)
 	return value === null || value === undefined || value === "" ? "—" : String(value)
 }
 function currentPostingDefaults() {

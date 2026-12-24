@@ -22,7 +22,7 @@ def calendar(*holidays):
 
 
 def dates(results):
-	return [(str(row.start_date), str(row.end_date), str(row.revised_dispatch_date)) for row in results]
+	return [(str(row.start_date), str(row.end_date)) for row in results]
 
 
 class TestAddWorkingDays(TestCase):
@@ -76,11 +76,11 @@ class TestScheduleRows(TestCase):
 		self.assertEqual(
 			dates(results),
 			[
-				("2026-11-28", "2026-11-28", "2026-11-30"),
-				("2026-11-28", "2026-11-28", "2026-11-30"),
-				("2026-11-28", "2026-11-28", "2026-11-30"),
-				("2026-11-28", "2026-11-30", "2026-12-01"),
-				("2026-12-01", "2026-12-01", "2026-12-02"),
+				("2026-11-28", "2026-11-28"),
+				("2026-11-28", "2026-11-28"),
+				("2026-11-28", "2026-11-28"),
+				("2026-11-28", "2026-11-30"),
+				("2026-12-01", "2026-12-01"),
 			],
 		)
 		self.assertAlmostEqual(results[3].duration, 10325 / 6000)
@@ -91,9 +91,9 @@ class TestScheduleRows(TestCase):
 		self.assertEqual(
 			dates(results),
 			[
-				("2026-09-08", "2026-09-11", "2026-09-12"),
-				("2026-09-12", "2026-09-12", "2026-09-14"),
-				("2026-09-12", "2026-09-12", "2026-09-14"),
+				("2026-09-08", "2026-09-11"),
+				("2026-09-12", "2026-09-12"),
+				("2026-09-12", "2026-09-12"),
 			],
 		)
 
@@ -103,15 +103,13 @@ class TestScheduleRows(TestCase):
 		)
 		self.assertEqual(
 			dates(results),
-			[("2026-12-01", "2026-12-02", "2026-12-03"), ("2026-12-03", "2026-12-03", "2026-12-04")],
+			[("2026-12-01", "2026-12-02"), ("2026-12-03", "2026-12-03")],
 		)
 
 	def test_done_row_of_a_day_or_more_moves_the_next_row_on(self):
-		done = ScheduleRow(
-			24000, 12000, True, getdate("2026-12-01"), getdate("2026-12-03"), getdate("2026-12-04")
-		)
+		done = ScheduleRow(24000, 12000, True, getdate("2026-12-01"), getdate("2026-12-03"))
 		results = schedule_rows([done, ScheduleRow(100, 12000)], getdate("2026-12-01"), calendar())
-		self.assertEqual(dates(results)[1], ("2026-12-04", "2026-12-04", "2026-12-05"))
+		self.assertEqual(dates(results)[1], ("2026-12-04", "2026-12-04"))
 
 	def test_sundays_and_holidays_are_skipped(self):
 		holidays = calendar(*[f"2026-11-{day:02d}" for day in range(7, 16)])
@@ -120,7 +118,7 @@ class TestScheduleRows(TestCase):
 		)
 		self.assertEqual(
 			dates(results),
-			[("2026-11-06", "2026-11-06", "2026-11-16"), ("2026-11-06", "2026-11-17", "2026-11-18")],
+			[("2026-11-06", "2026-11-06"), ("2026-11-06", "2026-11-17")],
 		)
 
 	def test_first_start_on_a_sunday_stays_like_workday_intl(self):
@@ -129,7 +127,7 @@ class TestScheduleRows(TestCase):
 		)
 		self.assertEqual(
 			dates(results),
-			[("2026-11-29", "2026-11-29", "2026-11-30"), ("2026-11-29", "2026-11-30", "2026-12-01")],
+			[("2026-11-29", "2026-11-29"), ("2026-11-29", "2026-11-30")],
 		)
 
 	def test_zero_quantity_row_ends_where_it_starts(self):
@@ -138,7 +136,19 @@ class TestScheduleRows(TestCase):
 		)
 		self.assertEqual(
 			dates(results),
-			[("2026-12-01", "2026-12-01", "2026-12-02"), ("2026-12-01", "2026-12-03", "2026-12-04")],
+			[("2026-12-01", "2026-12-01"), ("2026-12-01", "2026-12-03")],
+		)
+
+	def test_typed_start_on_a_done_row_moves_it_and_the_rows_below_chain_from_it(self):
+		done = ScheduleRow(
+			2000, 1000, True, getdate("2026-10-01"), getdate("2026-10-03"), getdate("2026-12-10")
+		)
+		results = schedule_rows(
+			[ScheduleRow(1000, 1000), done, ScheduleRow(500, 1000)], getdate("2026-12-01"), calendar()
+		)
+		self.assertEqual(
+			dates(results),
+			[("2026-12-01", "2026-12-02"), ("2026-12-10", "2026-12-12"), ("2026-12-14", "2026-12-14")],
 		)
 
 	def test_done_rows_before_the_first_start_keep_their_dates_and_do_not_chain(self):
@@ -148,7 +158,6 @@ class TestScheduleRows(TestCase):
 			is_done=True,
 			start_date=getdate("2026-10-01"),
 			end_date=getdate("2026-10-09"),
-			revised_dispatch_date=getdate("2026-10-10"),
 		)
 		results = schedule_rows(
 			[done, ScheduleRow(500, 1000), ScheduleRow(1500, 1000)], getdate("2026-12-01"), calendar()
@@ -156,32 +165,24 @@ class TestScheduleRows(TestCase):
 		self.assertEqual(
 			dates(results),
 			[
-				("2026-10-01", "2026-10-09", "2026-10-10"),
-				("2026-12-01", "2026-12-01", "2026-12-02"),
-				("2026-12-01", "2026-12-02", "2026-12-03"),
+				("2026-10-01", "2026-10-09"),
+				("2026-12-01", "2026-12-01"),
+				("2026-12-01", "2026-12-02"),
 			],
 		)
 
 	def test_done_row_inside_the_plan_chains_from_its_end_like_the_sheet(self):
 		# Sheet rows 148-155: Dispatched rows after F0826-33 end 22-11 to 25-11, so F0826-19 starts 25-11.
 		done = [
-			ScheduleRow(
-				2200, 12000, True, getdate("2026-11-22"), getdate("2026-11-22"), getdate("2026-11-23")
-			),
-			ScheduleRow(
-				2191, 12000, True, getdate("2026-11-23"), getdate("2026-11-23"), getdate("2026-11-24")
-			),
-			ScheduleRow(
-				3455, 12000, True, getdate("2026-11-24"), getdate("2026-11-24"), getdate("2026-11-25")
-			),
-			ScheduleRow(
-				1000, 12000, True, getdate("2026-11-25"), getdate("2026-11-25"), getdate("2026-11-26")
-			),
+			ScheduleRow(2200, 12000, True, getdate("2026-11-22"), getdate("2026-11-22")),
+			ScheduleRow(2191, 12000, True, getdate("2026-11-23"), getdate("2026-11-23")),
+			ScheduleRow(3455, 12000, True, getdate("2026-11-24"), getdate("2026-11-24")),
+			ScheduleRow(1000, 12000, True, getdate("2026-11-25"), getdate("2026-11-25")),
 		]
 		rows = [ScheduleRow(25500, 12000), *done, ScheduleRow(1951, 12000)]
 		results = schedule_rows(rows, getdate("2026-11-19"), calendar())
-		self.assertEqual(dates(results)[0], ("2026-11-19", "2026-11-21", "2026-11-23"))
-		self.assertEqual(dates(results)[-1], ("2026-11-25", "2026-11-25", "2026-11-26"))
+		self.assertEqual(dates(results)[0], ("2026-11-19", "2026-11-21"))
+		self.assertEqual(dates(results)[-1], ("2026-11-25", "2026-11-25"))
 
 	def test_reorder_recomputes_every_row(self):
 		big, small = ScheduleRow(24000, 12000), ScheduleRow(1200, 12000)
@@ -189,11 +190,11 @@ class TestScheduleRows(TestCase):
 		swapped = schedule_rows([small, big], getdate("2026-12-01"), calendar())
 		self.assertEqual(
 			dates(first),
-			[("2026-12-01", "2026-12-03", "2026-12-04"), ("2026-12-04", "2026-12-04", "2026-12-05")],
+			[("2026-12-01", "2026-12-03"), ("2026-12-04", "2026-12-04")],
 		)
 		self.assertEqual(
 			dates(swapped),
-			[("2026-12-01", "2026-12-01", "2026-12-02"), ("2026-12-01", "2026-12-03", "2026-12-04")],
+			[("2026-12-01", "2026-12-01"), ("2026-12-01", "2026-12-03")],
 		)
 
 	def test_target_must_be_positive(self):
@@ -206,12 +207,45 @@ class TestScheduleRows(TestCase):
 		self.assertIsNone(get_slip("2026-12-04", None, calendar()))
 
 	def test_without_a_first_start_open_rows_stay_blank_and_done_rows_keep_their_dates(self):
-		done = ScheduleRow(
-			1000, 1000, True, getdate("2026-10-01"), getdate("2026-10-01"), getdate("2026-10-02")
-		)
+		done = ScheduleRow(1000, 1000, True, getdate("2026-10-01"), getdate("2026-10-01"))
 		results = schedule_rows([done, ScheduleRow(2000, 1000), ScheduleRow(500, 1000)], None, calendar())
 		self.assertEqual(
 			dates(results),
-			[("2026-10-01", "2026-10-01", "2026-10-02"), ("None", "None", "None"), ("None", "None", "None")],
+			[("2026-10-01", "2026-10-01"), ("None", "None"), ("None", "None")],
 		)
 		self.assertEqual([row.duration for row in results], [1, 2, 0.5])
+
+	def test_typed_start_stays_when_rows_above_change_and_rows_below_chain_from_it(self):
+		typed = ScheduleRow(1200, 12000, fixed_start=getdate("2026-12-10"))
+		for first in (ScheduleRow(24000, 12000), ScheduleRow(60000, 12000)):
+			results = schedule_rows(
+				[first, typed, ScheduleRow(6000, 6000)], getdate("2026-12-01"), calendar()
+			)
+			self.assertEqual(dates(results)[1:], [("2026-12-10", "2026-12-10"), ("2026-12-10", "2026-12-11")])
+
+	def test_a_change_moves_only_the_auto_rows_down_to_the_next_typed_start(self):
+		def schedule(first_target):
+			rows = [
+				ScheduleRow(24000, first_target),
+				ScheduleRow(12000, 12000),
+				ScheduleRow(12000, 12000, fixed_start=getdate("2026-12-21")),
+				ScheduleRow(12000, 12000),
+			]
+			return dates(schedule_rows(rows, getdate("2026-12-01"), calendar()))
+
+		before, after = schedule(12000), schedule(6000)
+		self.assertEqual(before[1], ("2026-12-04", "2026-12-05"))
+		self.assertEqual(after[1], ("2026-12-07", "2026-12-08"))
+		self.assertEqual(before[2:], after[2:])
+		self.assertEqual(after[2:], [("2026-12-21", "2026-12-22"), ("2026-12-23", "2026-12-24")])
+
+	def test_typed_start_dates_its_rows_without_a_first_start(self):
+		rows = [
+			ScheduleRow(1000, 1000),
+			ScheduleRow(1000, 1000, fixed_start=getdate("2026-12-10")),
+			ScheduleRow(500, 1000),
+		]
+		self.assertEqual(
+			dates(schedule_rows(rows, None, calendar())),
+			[("None", "None"), ("2026-12-10", "2026-12-11"), ("2026-12-12", "2026-12-12")],
+		)

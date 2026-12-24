@@ -79,6 +79,10 @@ export function fetchGrnDetails({ grns, against, supplier, purchaseInvoice, bill
 	})
 }
 
+export function getSupplierBillGrns(billTracking) {
+	return callMethod("essdee_yrp.supplier_bill.grns.get_supplier_bill_grns", { bill_tracking: billTracking })
+}
+
 export function approveInvoice(name, comments) {
 	return callMethod(`${PURCHASE_INVOICE_METHOD}.approve_invoice`, { name, comments })
 }

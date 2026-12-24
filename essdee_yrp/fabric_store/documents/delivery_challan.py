@@ -14,19 +14,20 @@ from frappe import _
 from frappe.contacts.doctype.address.address import get_address_display
 from frappe.utils import cint, flt
 from yrp.stock.api import get_stock_dimensions_for_ui
-from yrp.stock.save_stock_items import (
-	group_correction_items_for_ui,
-	group_items_for_ui,
-	ungroup_correction_items_from_ui,
-	ungroup_items_from_ui,
-)
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 	get_return_delivery_items,
 	make_dc_completion,
 )
 
+from essdee_yrp.cutting.movement import _json_key
 from essdee_yrp.cutting.movement import _load_movement as _load_return_movement
-from essdee_yrp.cutting.movement import get_grouped_movement_rows, get_panel_key, get_panel_quantities
+from essdee_yrp.cutting.movement import (
+	get_cpm_locked_quantities,
+	get_grouped_movement_rows,
+	get_panel_key,
+	get_panel_quantities,
+	with_missing_work_order_deliverables,
+)
 from essdee_yrp.delivery_challan_hooks import create_return_grn as create_essdee_return_grn
 from essdee_yrp.fabric_store.documents.common import (
 	assert_expected_modified,
@@ -39,12 +40,21 @@ from essdee_yrp.fabric_store.documents.common import (
 	send_supplier_notification,
 )
 from essdee_yrp.item_matrix import _canonical_json
+from essdee_yrp.secondary_uom.editor import (
+	group_correction_items_for_ui,
+	group_items_for_ui,
+	ungroup_correction_items_from_ui,
+	ungroup_items_from_ui,
+)
+from essdee_yrp.secondary_uom.returns import add_return_secondary_rules
+from essdee_yrp.secondary_uom.rule import add_secondary_quantities, clean_secondary_quantities
 from essdee_yrp.work_order_actions import get_delivery_challan_defaults
 
 DELIVERY_CHALLAN_FIELDS = (
 	"naming_series",
 	"work_order",
 	"purchase_order",
+	"material_request",
 	"posting_date",
 	"posting_time",
 	"edit_posting_date_and_time",
@@ -58,6 +68,7 @@ DELIVERY_CHALLAN_FIELDS = (
 	"supplier",
 	"supplier_name",
 	"from_warehouse",
+	"sd_yrp_material_request_time",
 	"to_warehouse",
 	"from_address",
 	"from_address_details",
@@ -66,6 +77,9 @@ DELIVERY_CHALLAN_FIELDS = (
 	"vehicle_no",
 	"supplier_document_no",
 	"comments",
+	"fetch_from_other_lot",
+	"source_lot",
+	"other_lot_transfer",
 	"actual_date",
 	"includes_packing",
 	"allow_non_bundle",
@@ -89,12 +103,15 @@ DELIVERY_CHALLAN_EDITOR_FIELDS = (
 	"edit_posting_date_and_time",
 	"from_location",
 	"from_warehouse",
+	"sd_yrp_material_request_time",
 	"to_warehouse",
 	"from_address",
 	"supplier_address",
 	"vehicle_no",
 	"supplier_document_no",
 	"comments",
+	"fetch_from_other_lot",
+	"source_lot",
 	"allow_non_bundle",
 	"additional_goods_value",
 	"letter_head",
@@ -110,6 +127,7 @@ DELIVERY_CHALLAN_TOTALS = (
 DELIVERY_CHALLAN_RECORD_FIELDS = (
 	"work_order",
 	"purchase_order",
+	"material_request",
 	"process_name",
 	"item",
 	"production_detail",
@@ -130,6 +148,7 @@ DELIVERY_CHALLAN_RECORD_FIELDS = (
 	"cut_panel_movement",
 	"loose_piece_dc",
 	"pack_piece_dc",
+	"other_lot_transfer",
 )
 
 SPECIAL_SOURCE_FIELDS = (
@@ -139,6 +158,7 @@ SPECIAL_SOURCE_FIELDS = (
 	"cut_panel_movement",
 	"loose_piece_dc",
 	"pack_piece_dc",
+	"other_lot_transfer",
 )
 
 
@@ -187,6 +207,89 @@ def _validated_purchase_order_source(name: str | None) -> str:
 	if cint(purchase_order.docstatus) != 1:
 		frappe.throw(_("Purchase Order must be submitted before linking it to a Delivery Challan."))
 	return purchase_order.name
+
+
+def _validated_material_request_source(
+	name: str | None,
+	work_order: str | None = None,
+	*,
+	require_remaining: bool = False,
+	exclude_dc: str | None = None,
+) -> str:
+	del require_remaining, exclude_dc
+	if not name:
+		return ""
+	mr = frappe.get_doc("SD YRP Material Request", name)
+	mr.check_permission("read")
+	if cint(mr.docstatus) != 1:
+		frappe.throw(_("Material Request must be submitted before creating a Delivery Challan."))
+	if mr.get("against") != "YRP Work Order" or (work_order and mr.get("against_id") != work_order):
+		frappe.throw(
+			_("Material Request {0} does not belong to Work Order {1}.").format(
+				frappe.bold(mr.name), frappe.bold(work_order or "")
+			)
+		)
+	return mr.name
+
+
+def _apply_material_request_quantities(
+	items: list[dict], mr_name: str, work_order_lot: str | None
+) -> list[dict]:
+	"""Pre-fill DC deliverable quantities with remaining qty (or requested qty when already covered) of `mr_name`.
+
+	Uses disjoint pools so a deliverable-bound MR row (`ref_docname`) never spills onto
+	a sibling WO deliverable sharing the same `(item_variant, lot)`.
+	"""
+	if not items or not mr_name:
+		return items
+	from essdee_yrp.fabric_store.documents.material_request import get_mr_remaining_summary
+
+	summary = get_mr_remaining_summary(mr_name)
+	use_remaining = summary["has_remaining"]
+	if use_remaining:
+		qty_by_ref = dict(summary["rem_by_ref"])
+		qty_by_key = dict(summary["rem_by_key"])
+		qty_by_item = dict(summary["rem_by_item"])
+	else:
+		qty_by_ref = {}
+		qty_by_key = {}
+		qty_by_item = {}
+		for row in summary["items"]:
+			req = flt(row.get("requested_qty"), 3)
+			if row.get("ref_docname"):
+				qty_by_ref[row["ref_docname"]] = flt(qty_by_ref.get(row["ref_docname"], 0.0) + req, 3)
+			elif row.get("item_variant") and (row.get("lot") or ""):
+				key = (row["item_variant"], row.get("lot") or "")
+				qty_by_key[key] = flt(qty_by_key.get(key, 0.0) + req, 3)
+			elif row.get("item_variant"):
+				qty_by_item[row["item_variant"]] = flt(qty_by_item.get(row["item_variant"], 0.0) + req, 3)
+
+	updated = [dict(source) for source in items]
+	matched_indices: set[int] = set()
+
+	# Pass 1: exact ref_docname match
+	for idx, row in enumerate(updated):
+		ref_docname = row.get("ref_docname")
+		if ref_docname and ref_docname in qty_by_ref:
+			prefill = qty_by_ref.pop(ref_docname)
+			row["qty"] = prefill
+			row["delivered_quantity"] = prefill
+			matched_indices.add(idx)
+
+	# Pass 2: unreferenced MR items matched by (item_variant, lot), then item_variant
+	for idx, row in enumerate(updated):
+		if idx in matched_indices:
+			continue
+		variant = row.get("item_variant")
+		row_lot = row.get("lot") or work_order_lot or ""
+		prefill = 0.0
+		if variant and row_lot and (variant, row_lot) in qty_by_key:
+			prefill = qty_by_key.pop((variant, row_lot))
+		elif variant and variant in qty_by_item:
+			prefill = qty_by_item.pop(variant)
+		row["qty"] = prefill
+		row["delivered_quantity"] = prefill
+	return updated
 
 
 def _warehouse_party(warehouse: str | None) -> str | None:
@@ -283,12 +386,15 @@ def _special_source_context(doc_or_values) -> dict:
 		for fieldname in SPECIAL_SOURCE_FIELDS
 		if doc_or_values.get(fieldname) not in (None, "", 0, False)
 	]
+	cpm_only = modes == ["cut_panel_movement"]
 	return {
 		"active": bool(modes),
 		"modes": modes,
 		"read_only": bool(modes),
 		# A CPM fixes the moved pieces, not their weight, so the operator records it.
-		"secondary_qty_editable": modes == ["cut_panel_movement"],
+		"secondary_qty_editable": cpm_only,
+		# Non-CPM deliverables (such as folding fabric) remain editable in the same DC.
+		"extra_items_editable": cpm_only,
 	}
 
 
@@ -311,6 +417,7 @@ def _row_identity(row) -> tuple:
 		row.get("received_type") or "",
 		row.get("delivery_challan_item") or "",
 		row.get("work_order_correction") or "",
+		row.get("fabric_type") or "",
 		str(combination),
 	)
 
@@ -335,6 +442,8 @@ def _apply_browser_quantities(row: dict, browser: Mapping, quantity_field: str) 
 		if secondary_quantity < 0:
 			frappe.throw(_("Secondary quantity cannot be negative."))
 		row["secondary_qty"] = secondary_quantity
+	if browser.get("secondary_quantities"):
+		row["secondary_quantities"] = clean_secondary_quantities(browser["secondary_quantities"])
 	return row
 
 
@@ -362,18 +471,27 @@ def _merge_authoritative_rows(
 	"""
 
 	entered = {}
+	entered_by_ref = {}
 	for row in browser_rows or []:
-		entered.setdefault(_row_identity(row), []).append(row)
+		ref_docname = row.get("ref_docname")
+		if ref_docname:
+			entered_by_ref.setdefault((row.get("item_variant"), ref_docname), []).append(row)
+		else:
+			entered.setdefault(_row_identity(row), []).append(row)
 
 	merged = []
 	for source in authoritative or []:
 		row = _row_dict(source)
-		matches = entered.get(_row_identity(row)) or []
+		ref_key = (row.get("item_variant"), row.get("ref_docname")) if row.get("ref_docname") else None
+		matches = (entered_by_ref.get(ref_key) or []) if ref_key else []
+		if not matches:
+			matches = entered.get(_row_identity(row)) or []
 		merged.append(_apply_browser_quantities(row, matches.pop(0) if matches else {}, quantity_field))
 
 	remaining_rows = [
 		row
-		for matches in entered.values()
+		for bucket in (entered_by_ref, entered)
+		for matches in bucket.values()
 		for row in matches
 		if flt(row.get(quantity_field)) > 0 or flt(row.get("secondary_qty")) > 0
 	]
@@ -411,6 +529,52 @@ def _source_row_identity(row) -> tuple:
 	)
 
 
+def _cpm_locked_keys(doc, authoritative_items) -> set[tuple]:
+	cpm_name = doc.get("cut_panel_movement")
+	if cpm_name and frappe.db.exists("SD YRP Cut Panel Movement", cpm_name):
+		return set(get_cpm_locked_quantities(cpm_name))
+	return {
+		(row.get("item_variant"), _json_key(row.get("set_combination")))
+		for row in (authoritative_items or [])
+		if flt(row.get("qty") or row.get("delivered_quantity")) > 0
+	}
+
+
+def merge_cpm_delivery_challan_rows(doc, authoritative, browser_rows) -> list[dict]:
+	"""Lock CPM-filled quantities while allowing edits to extra non-CPM deliverables."""
+
+	expanded = with_missing_work_order_deliverables(doc, authoritative)
+	locked_keys = _cpm_locked_keys(doc, expanded)
+	entered = {}
+	for row in browser_rows or []:
+		entered.setdefault(_source_row_identity(row), []).append(row)
+
+	merged = []
+	for source in expanded or []:
+		row = _row_dict(source)
+		matches = entered.get(_source_row_identity(row)) or []
+		browser = matches.pop(0) if matches else {}
+		variant_combo = (row.get("item_variant"), _json_key(row.get("set_combination")))
+		if variant_combo in locked_keys:
+			if "secondary_qty" in browser:
+				entered_quantities = _apply_browser_quantities({}, browser, "qty")
+				row["secondary_qty"] = entered_quantities["secondary_qty"]
+				if "secondary_quantities" in entered_quantities:
+					row["secondary_quantities"] = entered_quantities["secondary_quantities"]
+		else:
+			_apply_browser_quantities(row, browser, "qty")
+		merged.append(row)
+
+	leftover = [row for matches in entered.values() for row in matches]
+	if any(flt(row.get("qty")) > 0 for row in leftover):
+		frappe.throw(
+			_("The available item rows changed. Refresh the editor and enter the quantities again.")
+		)
+	if any(flt(row.get("secondary_qty")) for row in leftover):
+		frappe.throw(_("Secondary quantity can only be entered on rows prepared by the Cut Panel Movement."))
+	return merged
+
+
 def merge_browser_secondary_quantities(authoritative, browser_rows) -> list[dict]:
 	"""Copy only Secondary Qty onto source-owned rows; display row indexes are not stable here."""
 
@@ -423,7 +587,10 @@ def merge_browser_secondary_quantities(authoritative, browser_rows) -> list[dict
 		matches = entered.get(_source_row_identity(row)) or []
 		browser = matches.pop(0) if matches else {}
 		if "secondary_qty" in browser:
-			row["secondary_qty"] = _apply_browser_quantities({}, browser, "qty")["secondary_qty"]
+			entered_quantities = _apply_browser_quantities({}, browser, "qty")
+			row["secondary_qty"] = entered_quantities["secondary_qty"]
+			if "secondary_quantities" in entered_quantities:
+				row["secondary_quantities"] = entered_quantities["secondary_quantities"]
 		merged.append(row)
 	if any(flt(row.get("secondary_qty")) for matches in entered.values() for row in matches):
 		frappe.throw(_("Secondary quantity can only be entered on rows prepared by the Cut Panel Movement."))
@@ -432,9 +599,13 @@ def merge_browser_secondary_quantities(authoritative, browser_rows) -> list[dict
 
 def _add_browser_quantities(row: dict, browser: Mapping, quantity_field: str) -> None:
 	extra = _apply_browser_quantities({}, browser, quantity_field)
-	for fieldname in (quantity_field, "delivered_quantity", "secondary_qty"):
+	for fieldname in (quantity_field, "delivered_quantity"):
 		if fieldname in extra:
 			row[fieldname] = flt(row.get(fieldname)) + extra[fieldname]
+	if "secondary_quantities" in extra:
+		add_secondary_quantities(row, extra)
+	elif "secondary_qty" in extra:
+		row["secondary_qty"] = flt(row.get("secondary_qty")) + extra["secondary_qty"]
 
 
 def _onload_matrices(doc) -> tuple[list, list]:
@@ -476,6 +647,8 @@ def _return_context(doc) -> dict:
 		context = get_return_delivery_items(doc.name) or {}
 	except (frappe.ValidationError, frappe.PermissionError) as error:
 		context = {"items": [], "reason": str(error)}
+	if context.get("items"):
+		add_return_secondary_rules(context, doc.name)
 	context["variants"] = _return_variants(doc)
 	context["delivery_challan"] = doc.name
 	context["return_location"] = doc.get("from_location")
@@ -622,6 +795,7 @@ def get_delivery_challan_workspace(
 			doc.update({fieldname: original.get(fieldname) for fieldname in DELIVERY_CHALLAN_FIELDS})
 			doc.work_order = original.get("work_order")
 			doc.purchase_order = original.get("purchase_order")
+			doc.material_request = None
 			return _new_delivery_challan_workspace(
 				doc,
 				item_matrix,
@@ -629,6 +803,15 @@ def get_delivery_challan_workspace(
 				bool(frappe.has_permission("YRP Delivery Challan", ptype="submit")),
 			)
 		work_order = source_values.get("work_order")
+		if not work_order and source_values.get("material_request"):
+			mr_info = frappe.db.get_value(
+				"SD YRP Material Request",
+				source_values["material_request"],
+				["against", "against_id"],
+				as_dict=True,
+			)
+			if mr_info and mr_info.against == "YRP Work Order":
+				work_order = mr_info.against_id
 		if not work_order:
 			return _blank_delivery_challan_workspace()
 		return preview_delivery_challan_source(work_order, source_values)
@@ -695,12 +878,25 @@ def preview_delivery_challan_source(work_order: str, values=None) -> dict:
 	doc.update(_source_values(defaults, browser_values))
 	if browser_values.get("purchase_order"):
 		doc.purchase_order = _validated_purchase_order_source(browser_values.get("purchase_order"))
-	doc.set("items", defaults.get("items") or [])
+	items = defaults.get("items") or []
+	item_details = defaults.get("item_details") or []
+	if browser_values.get("material_request"):
+		mr_name = _validated_material_request_source(
+			browser_values.get("material_request"), work_order
+		)
+		doc.material_request = mr_name
+		items = _apply_material_request_quantities(items, mr_name, doc.get("lot"))
+		from essdee_yrp.work_order_actions import _enable_zero_pending_excess_in_editor
+
+		item_details = _enable_zero_pending_excess_in_editor(
+			group_items_for_ui(items, "YRP Delivery Challan")
+		)
+	doc.set("items", items)
 	doc.set("correction_items", defaults.get("correction_items") or [])
 	can_submit = bool(frappe.has_permission("YRP Delivery Challan", ptype="submit"))
 	return _new_delivery_challan_workspace(
 		doc,
-		defaults.get("item_details") or [],
+		item_details,
 		defaults.get("correction_item_details") or [],
 		can_submit,
 		defaults,
@@ -854,6 +1050,10 @@ def save_delivery_challan(
 		doc.update(_source_values(defaults))
 		if values.get("purchase_order"):
 			doc.purchase_order = _validated_purchase_order_source(values.get("purchase_order"))
+		if values.get("material_request"):
+			doc.material_request = _validated_material_request_source(
+				values.get("material_request"), work_order
+			)
 		authoritative_items = [_row_dict(row) for row in (defaults.get("items") or [])]
 		authoritative_corrections = [
 			_row_dict(row) for row in (defaults.get("correction_items") or [])
@@ -869,15 +1069,30 @@ def save_delivery_challan(
 		for fieldname in header_fieldnames
 		if fieldname in values
 	}
+	if doc.get("other_lot_transfer"):
+		header.pop("fetch_from_other_lot", None)
+		header.pop("source_lot", None)
 	doc.update(header)
 	if not submitted_update:
 		_validate_and_sync_party_dependencies(doc)
-	if _special_source_context(doc)["active"]:
+	special_source = _special_source_context(doc)
+	if special_source["active"]:
 		# Cutting, finishing, packing, and movement builders own these rows. A
 		# generic web matrix may display them, but it must never rewrite them.
 		items = authoritative_items
 		corrections = authoritative_corrections
-		if _special_source_context(doc)["secondary_qty_editable"] and not submitted_update:
+		if special_source["extra_items_editable"] and not submitted_update:
+			items = merge_cpm_delivery_challan_rows(
+				doc,
+				authoritative_items,
+				_browser_rows(values, corrections=False, fallback_rows=authoritative_items),
+			)
+			corrections = _merge_authoritative_rows(
+				authoritative_corrections,
+				_browser_rows(values, corrections=True, fallback_rows=authoritative_corrections),
+				corrections=True,
+			)
+		elif special_source["secondary_qty_editable"] and not submitted_update:
 			items = merge_browser_secondary_quantities(
 				authoritative_items,
 				_browser_rows(values, corrections=False, fallback_rows=authoritative_items),
@@ -1082,5 +1297,6 @@ def execute_delivery_challan_command(
 	amended = frappe.copy_doc(doc)
 	amended.docstatus = 0
 	amended.amended_from = doc.name
+	amended.other_lot_transfer = None
 	amended.insert()
 	return get_delivery_challan_workspace(amended.name)

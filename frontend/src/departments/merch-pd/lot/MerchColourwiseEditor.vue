@@ -5,7 +5,7 @@
 			severity="warn"
 			:closable="false"
 		>
-			Locked: Time &amp; Action exists or the Lot was transferred.
+			Locked: the Lot was transferred.
 		</Message>
 		<template
 			v-for="(group, index) in groups"

@@ -43,6 +43,16 @@ def stored(name):
 	return frappe.db.get_value(TIME_AND_ACTION, name, ["item", "qty", "sizes", "against_id"], as_dict=True)
 
 
+def dated_rows(name):
+	"""The T&A's dates and every child row (details, revisions, logs), to prove a sync leaves them alone."""
+	parent = frappe.db.get_value(
+		TIME_AND_ACTION, name, ["start_date", "end_date", "status", "delay", "rescheduled_delay", "revised"], as_dict=True
+	)
+	children = frappe.get_all("SD YRP Time and Action Detail", filters={"parent": name}, fields=["*"], order_by="idx")
+	revisions = frappe.db.count("SD YRP Time and Action Revised Date", {"parent": name})
+	return parent, children, revisions
+
+
 class TestTimeAndActionSync(TimeAndActionTestCase):
 	def setUp(self):
 		use_company_holidays([], "2025-01-01", "2028-12-31")
@@ -103,6 +113,16 @@ class TestTimeAndActionSync(TimeAndActionTestCase):
 		other = frappe.db.get_value("Item", {"name": ["!=", stored(name).item], "disabled": 0}, "name")
 		save_lot(lot, item=other)
 		self.assertEqual(stored(name).item, other)
+
+	def test_lot_qty_change_updates_time_and_action_qty_only(self):
+		lot = make_lot()
+		name = create_time_and_action(LOT, lot, self.master.name, START)
+		dates = dated_rows(name)
+		modified = frappe.db.get_value(TIME_AND_ACTION, name, "modified")
+		save_lot(lot, total_order_quantity=flt(stored(name).qty) + 120)
+		self.assertEqual(flt(stored(name).qty), flt(frappe.db.get_value(LOT, lot, "total_order_quantity")))
+		self.assertEqual(dated_rows(name), dates)
+		self.assertEqual(frappe.db.get_value(TIME_AND_ACTION, name, "modified"), modified)
 
 	def test_setting_lot_ipd_updates_qty_and_sizes_from_zero(self):
 		lot, name = self.bare_lot_time_and_action()

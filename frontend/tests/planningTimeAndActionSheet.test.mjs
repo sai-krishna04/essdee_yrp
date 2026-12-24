@@ -43,46 +43,76 @@ test("Finishing GRN Qty sits before Ironing and Packing and Dispatched Qty befor
 	assert.equal(cellText(column, { dispatched_qty: null }), "")
 })
 
-test("default layout hides the optional columns and freezes nothing", () => {
+const LEAD = ["cutting_priority", "lot", "ppo", "item", "season"]
+
+test("default layout hides the optional columns, starts with Serial No, Lot, PPO, Style and Season, and freezes only Serial No", () => {
 	const shown = visibleKeys(emptySheetLayout())
 	assert.ok(shown.includes("lot") && shown.includes("CUTTING::actual"))
 	assert.ok(!shown.includes("CUTTING::rescheduled") && !shown.includes("fabric"))
-	assert.ok(arrangeColumns(columns, emptySheetLayout()).every((column) => !column.frozen))
+	const arranged = arrangeColumns(columns, emptySheetLayout())
+	assert.deepEqual(arranged.slice(0, 5).map((column) => [column.label, column.frozen]), [["Serial No", true], ["Lot", false], ["PPO", false], ["Style", false], ["Season", false]])
+	assert.equal(arranged[0].lastFrozen, true)
+	for (const tab of [{ pendingQty: true }, {}]) assert.deepEqual(keys(getSheetColumns(steps, tab)).slice(0, 5), LEAD)
+	assert.deepEqual(getSheetColumns(steps).filter((column) => column.locked).map((column) => column.key), ["cutting_priority"])
+})
+
+test("Serial No stays first, frozen and shown whatever the saved layout says", () => {
+	const layout = { ...setFrozen(emptySheetLayout(), "cutting_priority", false), order: ["stage", "season", "cutting_priority"], visibility: { cutting_priority: false } }
+	const arranged = arrangeColumns(columns, layout)
+	assert.deepEqual(arranged.slice(0, 2).map((column) => [column.key, column.frozen]), [["cutting_priority", true], ["stage", false]])
+	assert.equal(arranged[0].lastFrozen, true)
+})
+
+test("Lot, PPO, Style and Season can be hidden, frozen, unfrozen and dragged like any other column", () => {
+	assert.ok(!visibleKeys(setVisible(emptySheetLayout(), "ppo", false)).includes("ppo"))
+	const frozen = arrangeColumns(columns, setFrozen(setFrozen(emptySheetLayout(), "season", true), "lot", true))
+	assert.deepEqual(frozen.slice(0, 4).map((column) => [column.key, column.frozen]), [["cutting_priority", true], ["lot", true], ["season", true], ["ppo", false]])
+	const saved = arrangeColumns(columns, setFrozen({ ...emptySheetLayout(), frozen: [...LEAD.slice(1)] }, "item", false))
+	assert.deepEqual(saved.slice(0, 5).map((column) => [column.key, column.frozen]), [["cutting_priority", true], ["lot", true], ["ppo", true], ["season", true], ["item", false]])
+	assert.deepEqual(visibleKeys(moveColumn(columns, emptySheetLayout(), "season", "lot")).slice(0, 3), ["cutting_priority", "season", "lot"])
+})
+
+test("Serial No cannot be dragged; dropping before it lands right after it", () => {
+	assert.deepEqual(moveColumn(columns, emptySheetLayout(), "cutting_priority", "stage").order, [])
+	assert.deepEqual(visibleKeys(moveColumn(columns, emptySheetLayout(), "stage", "cutting_priority")).slice(0, 3), ["cutting_priority", "stage", "lot"])
 })
 
 test("frozen columns move to the left in their own order and get sticky offsets", () => {
 	let layout = setFrozen(emptySheetLayout(), "stage", true)
-	layout = setFrozen(layout, "item", true)
+	layout = setFrozen(layout, "qty", true)
 	const arranged = arrangeColumns(columns, layout)
-	assert.deepEqual(keys(arranged.slice(0, 2)), ["item", "stage"])
-	assert.deepEqual(arranged.slice(0, 3).map((column) => column.frozen), [true, true, false])
+	assert.deepEqual(keys(arranged.slice(0, 4)), ["cutting_priority", "qty", "stage", "lot"])
+	assert.deepEqual(arranged.slice(0, 4).map((column) => column.frozen), [true, true, true, false])
 	const offsets = frozenOffsets(arranged)
-	assert.equal(offsets.item, 0)
-	assert.equal(offsets.stage, arranged[0].width)
+	assert.equal(offsets.cutting_priority, 0)
+	assert.equal(offsets.qty, arranged[0].width)
+	assert.equal(offsets.stage, arranged[0].width + arranged[1].width)
 	assert.equal(offsets.lot, undefined)
-	assert.equal(arranged[1].lastFrozen, true)
+	assert.equal(arranged[2].lastFrozen, true)
 })
 
 test("dragging a column drops it before the target and keeps hidden columns in place", () => {
-	const layout = moveColumn(columns, emptySheetLayout(), "stage", "cutting_priority")
-	assert.equal(visibleKeys(layout)[0], "stage")
-	assert.deepEqual(visibleKeys(moveColumn(columns, layout, "lot", "stage")).slice(0, 2), ["lot", "stage"])
+	const layout = moveColumn(columns, emptySheetLayout(), "stage", "qty")
+	assert.equal(visibleKeys(layout)[5], "stage")
+	assert.deepEqual(visibleKeys(moveColumn(columns, layout, "qty", "stage")).slice(5, 7), ["qty", "stage"])
 	assert.equal(layout.order.length, columns.length)
 })
 
 test("hide and show override the column default", () => {
-	const hidden = setVisible(emptySheetLayout(), "lot", false)
-	assert.ok(!visibleKeys(hidden).includes("lot"))
+	const hidden = setVisible(emptySheetLayout(), "qty", false)
+	assert.ok(!visibleKeys(hidden).includes("qty"))
+	assert.ok(visibleKeys(setVisible(emptySheetLayout(), "cutting_priority", false)).includes("cutting_priority"))
 	assert.ok(visibleKeys(setVisible(hidden, "CUTTING::rescheduled", true)).includes("CUTTING::rescheduled"))
 	assert.equal(isLayoutCustomized(hidden), true)
 	assert.equal(isLayoutCustomized(emptySheetLayout()), false)
 })
 
 test("a column missing from a saved order stays after the column it followed", () => {
-	const saved = { ...emptySheetLayout(), order: ["item", "cutting_priority", "lot", "ppo"] }
+	const saved = { ...emptySheetLayout(), order: ["stage", "item", "cutting_priority", "lot", "ppo"] }
 	const shown = visibleKeys(saved)
-	assert.deepEqual(shown.slice(0, 2), ["item", "season"])
-	assert.ok(shown.includes("lot") && shown.includes("CUTTING::planned"))
+	assert.deepEqual(shown.slice(0, 2), ["cutting_priority", "stage"])
+	assert.deepEqual(shown.filter((key) => ["item", "lot", "ppo"].includes(key)), ["item", "lot", "ppo"])
+	assert.ok(shown.includes("qty") && shown.includes("CUTTING::planned"))
 })
 
 test("saved layouts are parsed defensively", () => {
@@ -129,10 +159,12 @@ test("a column is never narrower than its longest header word, nor than the 60px
 })
 
 test("frozen offsets follow the resized widths", () => {
-	let layout = setFrozen(setFrozen(setFrozen(emptySheetLayout(), "lot", true), "item", true), "stage", true)
+	let layout = ["lot", "ppo", "item", "season", "stage"].reduce((current, key) => setFrozen(current, key, true), emptySheetLayout())
 	layout = setWidth(setWidth(layout, "lot", 90), "item", 400)
-	const offsets = frozenOffsets(arrangeColumns(columns, layout))
-	assert.deepEqual(offsets, { lot: 0, item: 90, stage: 490 })
+	const arranged = arrangeColumns(columns, layout)
+	const width = Object.fromEntries(arranged.map((column) => [column.key, column.width]))
+	const serial = width.cutting_priority
+	assert.deepEqual(frozenOffsets(arranged), { cutting_priority: 0, lot: serial, ppo: serial + 90, item: serial + 90 + width.ppo, season: serial + 490 + width.ppo, stage: serial + 490 + width.ppo + width.season })
 })
 
 test("dates show as DD-MM-YYYY and empty cells stay blank", () => {

@@ -51,7 +51,7 @@
 							<TabPanel v-if="activeTab === 'lot'" value="lot">
 								<LotViewMain v-model:expanded="expanded" :workspace="workspace" :scroll-to="scrollTo" :has-ppo="Boolean(workspace.ppo)" include-empty>
 									<template #quantities-actions>
-										<Message v-if="workspace.locks?.order_details" severity="warn" :closable="false">Locked: Time &amp; Action exists or the Lot was transferred.</Message>
+										<Message v-if="workspace.locks?.order_details" severity="warn" :closable="false">Locked: the Lot was transferred.</Message>
 										<Button v-if="workspace.permissions?.can_write" class="lot-main__action" label="Change box quantity" icon="pi pi-pencil" severity="secondary" text @click="openEditor('lot')" />
 									</template>
 									<template #order-details-actions>

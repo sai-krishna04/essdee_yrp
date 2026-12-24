@@ -60,6 +60,40 @@ class EssdeeWorkOrder(WorkOrder):
 		validate_work_order_submit(self)
 		return super().before_submit()
 
+	def before_cancel(self):
+		result = super().before_cancel()
+		linked_se = frappe.db.get_value(
+			"YRP Stock Entry",
+			{"against": "YRP Work Order", "against_id": self.name, "docstatus": 1},
+			"name",
+		)
+		if linked_se:
+			frappe.throw(
+				_("Cannot cancel Work Order {0} because Stock Entry {1} is submitted against it.").format(
+					frappe.bold(self.name), frappe.bold(linked_se)
+				)
+			)
+
+		# Cancel submitted Material Requests after verifying no submitted DC/GRN/Stock Entry blocks the WO.
+		# Each MR's before_cancel also blocks cancellation if any Draft/Submitted DC or Stock Entry exists against it.
+		if frappe.db.exists("DocType", "SD YRP Material Request"):
+			mr_names = frappe.get_all(
+				"SD YRP Material Request",
+				filters={"against": "YRP Work Order", "against_id": self.name, "docstatus": 1},
+				pluck="name",
+				order_by="creation desc",
+			)
+			for mr_name in mr_names:
+				mr = frappe.get_doc("SD YRP Material Request", mr_name)
+				if mr.docstatus == 1:
+					mr.cancel()
+
+		ignored = list(getattr(self, "ignore_linked_doctypes", None) or ())
+		if "SD YRP Material Request" not in ignored:
+			ignored.append("SD YRP Material Request")
+		self.ignore_linked_doctypes = tuple(ignored)
+		return result
+
 	def get_receivable_process_cost(self):
 		"""The Lot's cost first, then a lot-less cost when the Process allows one."""
 		return super().get_receivable_process_cost() or get_lotless_process_cost(self, get_approved_filters())
@@ -131,6 +165,17 @@ class EssdeeWorkOrder(WorkOrder):
 			return
 		super().apply_item_receivable_process_costs(process_cost, receivables)
 		divide_cutting_panel_rates(self, process_cost, receivables)
+
+	def get_secondary_quantity_rows(self):
+		rows = super().get_secondary_quantity_rows()
+		by_key = {
+			(table, row.name): row.get("fabric_type") or ""
+			for table in ("deliverables", "receivables")
+			for row in self.get(table) or []
+		}
+		for row in rows:
+			row["fabric_type"] = by_key.get((row.get("table"), row.get("name")), "")
+		return rows
 
 
 def apply_garment_panel_process_costs(work_order, process_cost, receivables):

@@ -363,7 +363,7 @@ function rejectUnselected() {
 function exactOption() {
 	if (typeof inputValue.value !== "string" || suggestionSequence !== requestSequence) return null
 	const query = inputValue.value.trim()
-	return suggestions.value.find((option) => String(option.name) === query || String(option.label) === query) || null
+	return suggestions.value.find((option) => String(option.name).trim() === query || String(option.label).trim() === query) || null
 }
 
 function finishEdit({ validate = false } = {}) {

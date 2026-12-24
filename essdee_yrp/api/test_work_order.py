@@ -8,6 +8,7 @@ carry the physical input Colour in their knitting matrix combinations.
 Fixtures follow test_cloth_program's pattern — everything created inside the
 rolled-back test transaction, no frappe.db.commit()."""
 
+import json
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -1916,6 +1917,46 @@ class TestMultiYarnClothIPD(IntegrationTestCase):
 			[row.item_variant for row in dye_wo.receivables],
 			[_resolve_variant(v["cloth"], {"Dia": actual_dia, "Colour": v["red"]})],
 		)
+
+	def test_dyeing_grn_on_actual_dia_receivable_consumes_actual_greige(self):
+		"""Prod YRP-GRN-2026-02042: 26 Dia output booked on the 24 Dia route, received over plan."""
+		ipd, v = self._make_ipd()
+		actual_dia = _ensure_iav("Dia", f"_Test MY Actual Dia {frappe.generate_hash(length=6)}")
+		planned_red = _resolve_variant(v["cloth"], {"Dia": v["dia"], "Colour": v["red"]})
+		actual_red = _resolve_variant(v["cloth"], {"Dia": actual_dia, "Colour": v["red"]})
+		actual_greige = _resolve_variant(v["cloth"], {"Dia": actual_dia, "Colour": v["greige"]})
+		dye_wo = self._make_work_order(ipd, v, v["dyeing"])
+		dye_wo.db_set("cloth_execution_version", 0, update_modified=False)
+		route = {"fabric_reference_variant": planned_red, "fabric_reference_allocations": json.dumps({planned_red: 74})}
+		dye_wo.append(
+			"deliverables", {"item_variant": actual_greige, "qty": 74, "uom": "Kg", "is_calculated": 1, **route}
+		)
+		dye_wo.append(
+			"receivables", {"item_variant": actual_red, "qty": 74, "pending_quantity": 74, "uom": "Kg", **route}
+		)
+		dye_wo.save(ignore_permissions=True)
+		receivable = dye_wo.receivables[0]
+
+		for received in (74, 92.7):
+			grn = frappe._dict(
+				against="YRP Work Order",
+				against_id=dye_wo.name,
+				flags=frappe._dict(),
+				from_warehouse="_Test Supplier Warehouse",
+				items=[
+					frappe._dict(
+						name="LOCAL-TEST-GRN-ROW",
+						item_variant=actual_red,
+						quantity=received,
+						ref_docname=receivable.name,
+					)
+				],
+			)
+			with patch("essdee_yrp.fabric_grn._supplier_stock", return_value=(294, 0)):
+				plan = calculate_consumption_plan(grn, dye_wo)
+			self.assertEqual(
+				{row["item_variant"]: flt(row["quantity"], 3) for row in plan}, {actual_greige: received}
+			)
 
 	def _use_supported_route(self, ipd, v):
 		"""Rebuild the IPD as Knitting -> colour Dyeing -> identity Washing."""

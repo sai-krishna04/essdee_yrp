@@ -170,3 +170,46 @@ class TestTimeAndActionSheet(TimeAndActionTestCase):
 		with patch.object(sheet.LotProgress, "dispatched_pieces", {self.lot: 20}):
 			_, row = self.sheet_row()
 		self.assertEqual((row["qty"], row["dispatched_qty"], row["pending_qty"]), (104, 20, 84))
+
+	def test_tab_rows_follow_the_machine_and_manual_tab_counts(self):
+		manual_lot = make_lot()
+		manual = create_time_and_action("SD YRP Lot", manual_lot, self.master.name, "2026-11-02")
+		frappe.db.set_value(TIME_AND_ACTION, manual, {"cutting_type": "Manual", "qty": 50})
+		frappe.db.set_value(TIME_AND_ACTION, self.name, "qty", 104)
+		with patch.object(sheet.LotProgress, "dispatched_pieces", {self.lot: 20, manual_lot: 50}):
+			rows = {row.name: row for row in sheet.get_sheet_tab_rows([self.lot, manual_lot])}
+		self.assertEqual(
+			(rows[self.name].tab, rows[self.name].lot, rows[self.name].pending_qty), ("Machine", self.lot, 84)
+		)
+		self.assertTrue(rows[self.name].is_pending)
+		self.assertEqual(
+			(rows[manual].tab, rows[manual].pending_qty, rows[manual].is_pending), ("Manual", 0, False)
+		)
+
+	def test_production_order_tab_row_is_pending_with_its_full_qty(self):
+		order = submitted_production_order()
+		name = create_time_and_action("YRP Production Order", order, self.master.name, "2026-11-02")
+		row = next(row for row in sheet.get_sheet_tab_rows() if row.name == name)
+		self.assertEqual((row.lot, row.ppo, row.tab, row.is_pending), (None, order, "Machine", True))
+		self.assertEqual(row.pending_qty, frappe.db.get_value(TIME_AND_ACTION, name, "qty"))
+
+	def test_time_and_action_with_its_last_action_done_is_not_pending(self):
+		self.assertTrue(next(row for row in sheet.get_sheet_tab_rows([self.lot])).is_pending)
+		save_actuals(self.name, {action: "2026-11-09" for action, _ in STEPS})
+		self.assertEqual(sheet.get_completed_time_and_actions([self.name]), {self.name})
+		self.assertFalse(next(row for row in sheet.get_sheet_tab_rows([self.lot])).is_pending)
+		self.assertEqual(sheet.get_completed_time_and_actions([]), set())
+
+	def test_tab_counts_match_the_sheet_tabs_with_show_completed_off(self):
+		save_actuals(self.name, {action: "2026-11-09" for action, _ in STEPS})
+		rows = get_time_and_action_sheet(status="In Progress")["rows"]
+		expected = {"Machine": 0, "Manual": 0}
+		for row in rows:
+			fully_dispatched = (row["dispatched_qty"] or 0) > 0 and row["pending_qty"] <= 0
+			if (
+				not fully_dispatched
+				and not row["is_completed"]
+				and (row["cutting_type"] or "Machine") in expected
+			):
+				expected[row["cutting_type"] or "Machine"] += 1
+		self.assertEqual(sheet.get_pending_counts(sheet.get_sheet_tab_rows()), expected)

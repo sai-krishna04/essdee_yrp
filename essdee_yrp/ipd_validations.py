@@ -53,6 +53,7 @@ def before_validate(doc, method=None):
 	validate_duplicate_bom_items(doc)
 	save_combination_detail_fields(doc)
 	clear_set_item_fields_when_disabled(doc)
+	strip_cloth_names(doc)
 	validate_cloth_detail_names(doc)
 	sync_cutting_cloth_select_list(doc)
 	sync_marker_groups(doc)
@@ -803,8 +804,42 @@ def clear_set_item_fields_when_disabled(doc):
 	doc.set_item_attribute = None
 
 
+def _strip_label(value):
+	return value.strip() if isinstance(value, str) else value
+
+
+def _strip_labelled_json(doc, fieldname, item_key):
+	value = update_if_string_instance(doc.get(fieldname))
+	if not isinstance(value, dict) or not value:
+		return
+	if "select_list" in value:
+		value["select_list"] = [_strip_label(label) for label in value.get("select_list") or []]
+	for item in value.get("items") or []:
+		if item_key in item:
+			item[item_key] = _strip_label(item[item_key])
+	doc.set(fieldname, value)
+
+
+def strip_cloth_names(doc):
+	"""Strip stray spaces from cloth names and every label that points at them."""
+	for row in doc.get("cloth_detail") or []:
+		row.name1 = _strip_label(row.name1)
+	_strip_labelled_json(doc, "cutting_cloths_json", "Cloth")
+	_strip_labelled_json(doc, "stiching_accessory_json", "cloth_type")
+	mapping = update_if_string_instance(doc.get("panel_wise_cloth_mapping_json"))
+	if not isinstance(mapping, dict) or not mapping:
+		return
+	mapping["cloth_options"] = [_strip_label(label) for label in mapping.get("cloth_options") or []]
+	for panel in mapping.get("panels") or []:
+		for row in panel.get("rows") or []:
+			for cell in (row.get("values") or {}).values():
+				if isinstance(cell, dict) and "cloth" in cell:
+					cell["cloth"] = _strip_label(cell["cloth"])
+	doc.panel_wise_cloth_mapping_json = mapping
+
+
 def validate_cloth_detail_names(doc):
-	names = [row.name1 for row in doc.get("cloth_detail") or []]
+	names = [_strip_label(row.name1) for row in doc.get("cloth_detail") or []]
 	if len(set(names)) != len(names):
 		frappe.throw("Duplicates are occured in the cloth detail")
 
@@ -814,7 +849,7 @@ def sync_cutting_cloth_select_list(doc):
 	if not isinstance(cut_json, dict) or not cut_json:
 		return
 
-	cut_json["select_list"] = [row.name1 for row in doc.get("cloth_detail") or []]
+	cut_json["select_list"] = [_strip_label(row.name1) for row in doc.get("cloth_detail") or []]
 	doc.cutting_cloths_json = cut_json
 
 

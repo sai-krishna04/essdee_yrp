@@ -15,7 +15,6 @@ from frappe.utils import cint, cstr, flt
 from yrp import attribute_links as attribute_db
 from yrp.attribute_links import value as _attribute_value
 from yrp.stock.dimensions import get_dimension_fieldnames
-from yrp.stock.stock_ledger import make_sl_entries
 from yrp.stock.utils import get_last_sle_rate
 from yrp.utils import get_variant_attr_details, update_if_string_instance
 from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
@@ -37,6 +36,15 @@ from essdee_yrp.identical_receivables import (
 	merge_work_order_receivable_rows,
 	split_identical_receivable_rows,
 )
+from essdee_yrp.secondary_uom.grn import (
+	add_saved_row_secondary_quantities,
+	add_saved_secondary_quantities,
+	get_grn_sent_secondary_uoms,
+	get_sent_secondary_uoms,
+	limit_item_details,
+	validate_sent_secondary_uoms,
+)
+from essdee_yrp.secondary_uom.ledger import make_sl_entries
 from essdee_yrp.sewing.plan import is_sewing_work_order
 
 QTY_TOLERANCE = 0.0001
@@ -58,13 +66,17 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 	"""Use base YRP normally; specialize only an Essdee return GRN."""
 
 	def get_item_details_for_ui(self):
+		details = self.get_grouped_item_details()
+		return limit_item_details(details, get_grn_sent_secondary_uoms(self)) if self.docstatus == 0 else details
+
+	def get_grouped_item_details(self):
 		empty_draft_rows = get_empty_draft_rows(self)
 		if empty_draft_rows is not None:
-			from yrp.stock.save_stock_items import group_items_for_ui
+			from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 			return group_items_for_ui(empty_draft_rows, "YRP Goods Received Note")
 		if self.get("additional_grn") and self.against == "YRP Work Order":
-			from yrp.stock.save_stock_items import group_items_for_ui
+			from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 			rows = [frappe._dict(row.as_dict()) for row in self.items]
 			for row in rows:
@@ -100,7 +112,7 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 			# Order Receivable references. Those rows must remain separate in the
 			# transaction, but the submitted Desk matrix is one logical packed SKU
 			# row with the split quantities added together.
-			from yrp.stock.save_stock_items import group_items_for_ui
+			from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 			return group_items_for_ui(
 				aggregate_packing_grn_rows_for_ui(display_rows),
@@ -109,16 +121,16 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		display_rows = merge_grn_receivable_rows(self, display_rows)
 		if not (self.get("cutting_laysheet") or self.get("allow_non_bundle") or self.get("additional_grn")):
 			if display_rows is not self.get("items"):
-				from yrp.stock.save_stock_items import group_items_for_ui
+				from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 				return group_items_for_ui(display_rows, "YRP Goods Received Note")
-			return super().get_item_details_for_ui()
+			return add_saved_secondary_quantities(super().get_item_details_for_ui(), self.get("items"))
 
 		# Cutting and collapsed-bundle GRNs can inherit a different Work Order
 		# row_index for every size. Rebuild the display indexes from the actual
 		# logical SKU so the document renders one size matrix row, as it did in
 		# production_api, without mutating saved transaction rows.
-		from yrp.stock.save_stock_items import group_items_for_ui
+		from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 		return group_items_for_ui(
 			normalize_cutting_grn_row_indexes(display_rows),
@@ -127,6 +139,8 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 
 	def sync_vue_item_details(self):
 		super().sync_vue_item_details()
+		# Secondary quantities follow yrp's flattened rows before they are split.
+		self.sync_secondary_editors()
 		if getattr(self, "_action", None) in ("save", "submit"):
 			split_identical_receivable_rows(self)
 
@@ -167,11 +181,13 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 					)
 
 	def validate(self):
+		_stamp_grn_doc_fabric_types(self)
 		super().validate()
 		from essdee_yrp.fabric_grn import validate_actual_dia_rows, validate_dia_locked_receipt_rows
 
 		validate_dia_locked_receipt_rows(self)
 		validate_actual_dia_rows(self)
+		validate_sent_secondary_uoms(self)
 		if self.docstatus == 0:
 			preview_consumed_materials(self)
 
@@ -218,6 +234,7 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 
 	def set_item_defaults(self):
 		super().set_item_defaults()
+		_set_purchase_order_row_uom(self)
 		_set_dynamic_packing_piece_uom(self)
 		from essdee_yrp.loose_piece_grn import set_loose_piece_item_defaults
 
@@ -251,17 +268,26 @@ class EssdeeGoodsReceivedNote(GoodsReceivedNote):
 		validate_quality_inspection_passed(self)
 		plan_kind = _new_consumption_plan_kind(self)
 		if plan_kind:
+			from essdee_yrp.grn_delivered_limit import validate_receipt_within_delivered
+
 			if plan_kind == "fabric" and qualified_cloth:
 				from essdee_yrp.fabric_grn import calculate_consumption_plan
 
-				plan = calculate_consumption_plan(
-					self,
-					work_order_doc=self.flags.cloth_execution_locked_work_order,
-				)
+				def calculate_plan():
+					return calculate_consumption_plan(
+						self,
+						work_order_doc=self.flags.cloth_execution_locked_work_order,
+					)
 			else:
-				plan = _calculate_new_consumption_plan(self, plan_kind)
+				def calculate_plan():
+					return _calculate_new_consumption_plan(self, plan_kind)
+
+			validate_receipt_within_delivered(self, calculate_plan)
+			plan = calculate_plan()
+			# A manual-entry process consumes only what the user entered, possibly nothing.
 			if (
 				not plan
+				and plan_kind != "manual"
 				and any(flt(row.get("stock_qty") or row.get("quantity")) > 0 for row in self.get("items") or [])
 				and not _is_simple_cutting_without_fabric(self)
 			):
@@ -673,6 +699,48 @@ def _guard_source_grn_allocations(grn):
 		)
 
 
+def _set_purchase_order_row_uom(grn):
+	"""Use the linked Purchase Order row's UOM instead of the Item master's current UOM.
+
+	Item master UOMs can change after a Purchase Order is submitted. Keeping each
+	PO-linked GRN row on its PO row's UOM, stock_uom, and conversion_factor
+	preserves PO-to-GRN consistency, while unlinked rows and non-PO GRNs keep
+	base YRP's Item-master resolution.
+	"""
+	if grn.get("against") != "Purchase Order":
+		return
+	linked_rows = [
+		row
+		for row in (grn.get("items") or [])
+		if row.get("ref_docname")
+		and (not row.get("ref_doctype") or row.get("ref_doctype") == "Purchase Order Item")
+	]
+	if not linked_rows:
+		return
+
+	ref_names = list(dict.fromkeys(row.ref_docname for row in linked_rows))
+	filters = {"name": ["in", ref_names]}
+	if grn.get("against_id"):
+		filters["parent"] = grn.against_id
+	po_rows = {
+		po_row.name: po_row
+		for po_row in frappe.get_all(
+			"Purchase Order Item",
+			filters=filters,
+			fields=["name", "uom", "stock_uom", "conversion_factor"],
+			limit_page_length=0,
+		)
+	}
+	for row in linked_rows:
+		po_row = po_rows.get(row.ref_docname)
+		if not po_row or not po_row.get("uom"):
+			continue
+		row.uom = po_row.uom
+		row.stock_uom = po_row.get("stock_uom") or po_row.uom
+		row.conversion_factor = flt(po_row.get("conversion_factor")) or 1.0
+		row.stock_qty = flt(row.quantity) * flt(row.conversion_factor)
+
+
 def _set_dynamic_packing_piece_uom(grn):
 	"""Keep current dynamic output quantities in Pieces, not legacy Boxes.
 
@@ -728,6 +796,10 @@ def _new_consumption_plan_kind(grn):
 		return "folding"
 	if grn.get("cutting_laysheet"):
 		return "cutting"
+	from essdee_yrp.manual_entry_grn import is_manual_entry_grn
+
+	if is_manual_entry_grn(grn):
+		return "manual"
 	if grn.get("includes_packing"):
 		return "packing"
 
@@ -758,6 +830,10 @@ def preview_consumed_materials(grn):
 	plan_kind = _new_consumption_plan_kind(grn)
 	if not plan_kind or plan_kind == "cutting":
 		return
+	if plan_kind == "manual":
+		from essdee_yrp.manual_entry_grn import prepare_manual_entries
+
+		return prepare_manual_entries(grn)
 	from essdee_yrp.fabric_grn import populate_grn_deliverables
 
 	message_count = len(frappe.local.message_log)
@@ -779,6 +855,12 @@ def preview_consumed_materials(grn):
 
 
 def _calculate_new_consumption_plan(grn, plan_kind):
+	if plan_kind == "manual":
+		from essdee_yrp.manual_entry_grn import calculate_manual_consumption_plan
+
+		return calculate_manual_consumption_plan(
+			grn, work_order_doc=grn.flags.get("cloth_execution_locked_work_order")
+		)
 	if plan_kind == "folding":
 		from essdee_yrp.folding_lot import calculate_folding_consumption_plan
 
@@ -1042,17 +1124,30 @@ def get_work_order_defaults(work_order, delivery_challan=None):
 	size across that row.  Normalize only copied response rows; the Work Order
 	and its saved receivable references remain untouched.
 	"""
-	from yrp.stock.save_stock_items import group_items_for_ui
 	from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 		get_work_order_defaults as get_base_work_order_defaults,
 	)
 
+	from essdee_yrp.secondary_uom.editor import group_correction_items_for_ui, group_items_for_ui
+
 	defaults = get_base_work_order_defaults(work_order, delivery_challan)
 	items = _only_default_received_type(defaults.get("items") or [])
+	_stamp_receivable_fabric_types(items, work_order)
+	_stamp_correction_receivable_fabric_types(defaults.get("correction_items") or [])
 	items = normalize_cutting_grn_row_indexes(items)
 	items = merge_work_order_receivable_rows(work_order, items)
 	defaults["items"] = items
-	defaults["item_details"] = group_items_for_ui(items, "YRP Goods Received Note")
+	sent = get_sent_secondary_uoms(work_order, delivery_challan)
+	defaults["item_details"] = limit_item_details(
+		group_items_for_ui(items, "YRP Goods Received Note"),
+		sent,
+	)
+	correction_details = group_correction_items_for_ui(
+		defaults.get("correction_items") or [], "YRP Goods Received Note"
+	)
+	for block in correction_details:
+		block["item_details"] = limit_item_details(block.get("item_details") or [], sent)
+	defaults["correction_item_details"] = correction_details
 	return defaults
 
 
@@ -1113,6 +1208,7 @@ def get_draft_source_rows(grn):
 			else None
 		)
 		rows = _pending_receivable_rows(source, existing_rows=[], delivery_challan=delivery_challan)
+		_stamp_receivable_fabric_types(rows, source)
 		rows = normalize_cutting_grn_row_indexes(_only_default_received_type(rows))
 		rows = merge_grn_receivable_rows(grn, rows)
 	_apply_dimension_values_to_rows(rows, _get_production_group_dimensions(source))
@@ -1203,7 +1299,89 @@ def _selected_draft_receivable_rows(grn, existing_rows, *, include_actual_dia=Fa
 	]
 	_apply_dimension_values_to_rows(rows, _get_production_group_dimensions(work_order))
 	apply_dimension_defaults(rows)
+	_stamp_receivable_fabric_types(rows, work_order)
+	add_saved_row_secondary_quantities(rows, existing_rows)
 	return rows
+
+
+def _stamp_receivable_fabric_types(rows, work_order):
+	if not rows:
+		return
+	if isinstance(work_order, str):
+		if not frappe.db.has_column("YRP Work Order Receivables", "fabric_type"):
+			return
+		by_name = {
+			row.name: row.fabric_type
+			for row in frappe.get_all(
+				"YRP Work Order Receivables",
+				filters={"parent": work_order, "parenttype": "YRP Work Order"},
+				fields=["name", "fabric_type"],
+			)
+			if row.get("fabric_type")
+		}
+	else:
+		by_name = {
+			row.name: row.get("fabric_type")
+			for row in work_order.get("receivables") or []
+			if row.get("name") and row.get("fabric_type")
+		}
+	if not by_name:
+		return
+	for row in rows:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft and not row.get("fabric_type"):
+			row["fabric_type"] = ft
+
+
+def _stamp_correction_receivable_fabric_types(rows):
+	if not rows or not frappe.db.has_column("YRP Work Order Receivables", "fabric_type"):
+		return
+	ref_names = sorted({row.get("ref_docname") for row in rows if row.get("ref_docname")})
+	if not ref_names:
+		return
+	by_name = {
+		row.name: row.fabric_type
+		for row in frappe.get_all(
+			"YRP Work Order Receivables",
+			filters={"name": ["in", ref_names]},
+			fields=["name", "fabric_type"],
+		)
+		if row.get("fabric_type")
+	}
+	for row in rows:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft and not row.get("fabric_type"):
+			row["fabric_type"] = ft
+
+
+def _stamp_grn_doc_fabric_types(doc):
+	if not frappe.db.has_column("YRP Work Order Receivables", "fabric_type"):
+		return
+	all_rows = list(doc.get("items") or []) + list(doc.get("correction_items") or [])
+	ref_names = sorted(
+		{
+			row.ref_docname
+			for row in all_rows
+			if row.get("ref_doctype") == "YRP Work Order Receivables"
+			and row.get("ref_docname")
+			and not row.get("fabric_type")
+		}
+	)
+	if not ref_names:
+		return
+	by_name = {
+		row.name: row.fabric_type
+		for row in frappe.get_all(
+			"YRP Work Order Receivables",
+			filters={"name": ["in", ref_names]},
+			fields=["name", "fabric_type"],
+		)
+		if row.get("fabric_type")
+	}
+	for row in all_rows:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft and not row.get("fabric_type"):
+			row.fabric_type = ft
 
 
 def normalize_cutting_grn_row_indexes(rows):
@@ -1248,6 +1426,7 @@ def normalize_cutting_grn_row_indexes(rows):
 			_canonical_json(row.get("set_combination")),
 			dimensions,
 			row.get("received_type") or "",
+			row.get("fabric_type") or "",
 		)
 		if key not in logical_indexes:
 			logical_indexes[key] = len(logical_indexes)
@@ -1264,6 +1443,8 @@ def aggregate_packing_grn_rows_for_ui(rows):
 	added for the submitted matrix so repeated source allocations cannot overwrite
 	one another in ``group_items_for_ui``.
 	"""
+	from essdee_yrp.secondary_uom.rule import add_secondary_quantities
+
 	normalized = normalize_cutting_grn_row_indexes(rows)
 	groups = {}
 	ordered_keys = []
@@ -1273,7 +1454,6 @@ def aggregate_packing_grn_rows_for_ui(rows):
 		"amount",
 		"pending_quantity",
 		"max_receivable_quantity",
-		"secondary_qty",
 	)
 	for source in normalized:
 		key = (
@@ -1290,6 +1470,8 @@ def aggregate_packing_grn_rows_for_ui(rows):
 			for fieldname in sum_fields:
 				groups[key][fieldname] = 0
 			ordered_keys.append(key)
+		else:
+			add_secondary_quantities(groups[key], source)
 		target = groups[key]
 		for fieldname in sum_fields:
 			target[fieldname] = flt(target.get(fieldname)) + flt(source.get(fieldname))
@@ -1570,9 +1752,10 @@ def _update_returned_deliverables(grn, *, cancel):
 			if cancel
 			else flt(deliverable.pending_quantity) + quantity
 		)
-		if pending < -QTY_TOLERANCE or pending > flt(deliverable.qty) + QTY_TOLERANCE:
+		# Over-delivery keeps pending negative, as the Delivery Challan stores it.
+		if pending > flt(deliverable.qty) + QTY_TOLERANCE:
 			frappe.throw(_("Returned pending quantity is invalid for {0}.").format(deliverable.item_variant))
-		deliverable.db_set("pending_quantity", max(pending, 0), update_modified=False)
+		deliverable.db_set("pending_quantity", flt(pending), update_modified=False)
 	_update_work_order_status(work_order.name)
 
 

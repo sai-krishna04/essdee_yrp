@@ -2,6 +2,7 @@
 
 from frappe.utils import getdate
 
+from essdee_yrp.leave_allocation.holidays import get_work_station_calendars
 from essdee_yrp.time_and_action.holidays import HolidayCalendar, get_company_holidays
 from essdee_yrp.time_and_action.schedule import (
 	ScheduleRow,
@@ -19,11 +20,21 @@ def get_dependencies(doc) -> dict[str, list[str]]:
 
 
 def apply_schedule(doc) -> None:
+	"""Each action skips its Work Station's leave days, else the Company holidays."""
 	holidays = get_company_holidays()
-	rows = [ScheduleRow(row.action, row.lead_time, row.actual_date or None) for row in doc.details]
+	calendars = get_work_station_calendars(row.work_station for row in doc.details)
+	rows = [
+		ScheduleRow(
+			row.action,
+			row.lead_time,
+			row.actual_date or None,
+			calendars.get(row.work_station),
+		)
+		for row in doc.details
+	]
 	schedule = build_schedule(rows, get_dependencies(doc), doc.start_date, holidays)
 	for row in doc.details:
-		set_row_dates(row, schedule[row.action], holidays)
+		set_row_dates(row, schedule[row.action], calendars.get(row.work_station, holidays))
 	actual_dates = {row.action: row.actual_date for row in doc.details}
 	for row in doc.dependent_details:
 		row.dependent_action_date = actual_dates.get(row.dependent_action) or None
@@ -31,19 +42,12 @@ def apply_schedule(doc) -> None:
 
 
 def set_row_dates(row, expected, holidays: HolidayCalendar) -> None:
+	"""Rescheduled dates follow the dependencies for every row; a dated row is compared against them."""
+	row.update({"rescheduled_date": expected, "rescheduled_start_date": expected})
 	if not row.actual_date:
-		row.update(
-			{
-				"rescheduled_date": expected,
-				"rescheduled_start_date": expected,
-				"completed": 0,
-				"date_diff": 0,
-				"performance": 0,
-				"actual_delay": 0,
-			}
-		)
+		row.update({"completed": 0, "date_diff": 0, "performance": 0, "actual_delay": 0})
 		return
-	date_difference = get_working_day_diff(row.rescheduled_date, row.actual_date, holidays)
+	date_difference = get_working_day_diff(expected, row.actual_date, holidays)
 	row.update(
 		{
 			"completed": 1,

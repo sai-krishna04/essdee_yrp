@@ -171,7 +171,7 @@ def get_stock_entry_rows(filters):
 		"se.docstatus = 1",
 		"sed.docstatus = 1",
 		"se.purpose = 'Material Issue'",
-		"IFNULL(se.against, '') != ''",
+		"se.against = 'YRP Work Order'",
 	]
 	supplier_expression = "se.transfer_supplier"
 
@@ -225,7 +225,7 @@ def get_stock_entry_rows(filters):
 		LEFT JOIN `tabWarehouse` from_warehouse ON from_warehouse.name = se.from_warehouse
 		LEFT JOIN `tabSupplier` from_supplier ON from_supplier.name = from_warehouse.supplier
 		LEFT JOIN `tabSupplier` supplier ON supplier.name = {supplier_expression}
-		LEFT JOIN `tabYRP Work Order` wo ON se.against = 'YRP Work Order' AND wo.name = se.against_id
+		LEFT JOIN `tabYRP Work Order` wo ON wo.name = se.against_id
 		LEFT JOIN `tabItem` iv ON iv.name = sed.item
 		WHERE {conditions}
 	""".format(

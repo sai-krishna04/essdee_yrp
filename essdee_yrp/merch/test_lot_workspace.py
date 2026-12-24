@@ -139,7 +139,7 @@ class TestMerchLotWorkspace(TestCase):
 		self.mock("lot_editor.load_writable_lot", return_value=self.doc)
 		self.mock("sd_yrp_lot.fetch_item_details", return_value=stored)
 		save = self.mock("lot_editor.save_lot")
-		for lock in ({"has_time_and_action": True}, {"is_transferred": 1}):
+		for lock in ({"is_transferred": 1},):
 			self.doc = get_lot(items=[Row()], **lock)
 			workspace.lot_editor.load_writable_lot.return_value = self.doc
 			for field in ("qty", "ratio", "mrp"):
@@ -263,7 +263,7 @@ class TestMerchLotWorkspace(TestCase):
 	def test_document_state_disables_actions_with_reasons(self):
 		cases = [
 			({"production_order": "PPO-1"}, "change_ppo", "Already linked to PPO-1"),
-			({"has_time_and_action": True}, "calculate_order_items", "Time & Action"),
+			({"is_transferred": 1}, "calculate_order_items", "transferred"),
 			({"is_transferred": 1}, "build_cloth_programs", "transferred"),
 			({"lot_fabric_details": []}, "recalculate_cloth_program", "No Fabric Details"),
 			({"production_detail": None}, "calculate_bom", "Item Production Detail"),
@@ -276,6 +276,15 @@ class TestMerchLotWorkspace(TestCase):
 				self.assertTrue(capability["visible"])
 				self.assertFalse(capability["allowed"])
 				self.assertIn(reason, capability["reason"])
+
+	def test_time_and_action_does_not_lock_order_quantities(self):
+		doc = get_lot(has_time_and_action=True)
+		self.assertFalse(workspace.is_order_locked(doc))
+		self.assertTrue(workspace.get_lot_capabilities(doc)["calculate_order_items"]["allowed"])
+		stored = {"items": [{"attributes": {}, "values": {"M": {"qty": 2, "ratio": 1, "mrp": 10}}}]}
+		incoming = {"items": [{"attributes": {}, "values": {"M": {"qty": 3, "ratio": 1, "mrp": 10}}}]}
+		with patch.object(workspace.sd_yrp_lot, "fetch_item_details", return_value=stored):
+			workspace.reject_locked_boxes(get_lot(items=[Row()], has_time_and_action=True), {"item_details": [incoming]})
 
 	def test_bom_requires_the_domain_process_matrix_lookup(self):
 		self.matrices.side_effect = self.original_matrices

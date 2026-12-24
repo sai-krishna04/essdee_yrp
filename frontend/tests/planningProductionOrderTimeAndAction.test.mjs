@@ -87,7 +87,7 @@ test("Merch Production Order page shows the T&A tab and updates dates on the Mer
 	assert.match(source("departments/sales/ProductionOrder.vue"), /:update-route-name="timeAndActionUpdateRouteName"/)
 	assert.match(source("departments/planning/time-and-action/ProductionOrderTimeAndActionTab.vue"), /:update-route-name="updateRouteName"/)
 	assert.match(source("departments/planning/time-and-action/LotTimeAndActionTab.vue"), /:to="\{ name: updateRouteName, query:/)
-	assert.match(source("departments/planning/time-and-action/TimeAndActionUpdate.vue"), /:back-to="backTo" :back-label="backLabel"/)
+	assert.match(source("departments/planning/time-and-action/TimeAndActionUpdate.vue"), /:back-to="documentBack \|\| backTo" :back-label="documentBack \? documentLabel : backLabel"/)
 })
 
 test("a Production Order with linked Lots shows the Create-from-Lot hint instead of Create T&A", () => {

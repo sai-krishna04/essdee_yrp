@@ -18,7 +18,7 @@ def packing_rows(doc):
 
 
 def cloth_names(doc):
-	return [row.name1 for row in doc.get("cloth_detail") or []]
+	return [(row.name1 or "").strip() for row in doc.get("cloth_detail") or []]
 
 
 def attribute_list(doc, key):

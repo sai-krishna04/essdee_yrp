@@ -1,3 +1,4 @@
+import { hideCompleted } from "./sheetFilters.js"
 import { parseSheetLayout } from "./sheetLayout.js"
 
 const SHEET_LAYOUT_KEY = "WebTimeAndActionSheet"
@@ -5,7 +6,7 @@ const ALLOCATION_TABS = ["finishing-allocation", "leave-allocation"]
 
 /** The Excel's "Winter machine" and "Winter Manual" sheets. */
 export const CUTTING_SHEET_TABS = [
-	{ value: "machine", label: "Machine", cuttingType: "Machine" },
+	{ value: "machine", label: "Machine", cuttingType: "Machine", pendingQty: true },
 	{ value: "manual", label: "Manual", cuttingType: "Manual", pendingQty: true },
 ]
 
@@ -19,10 +20,14 @@ export const findSheetTab = (value) => CUTTING_SHEET_TABS.find((tab) => tab.valu
 
 const isFullyDispatched = (row) => Number(row.dispatched_qty) > 0 && Number(row.pending_qty) <= 0
 
-/** Machine also lists T&As with no Cutting Type yet, so a new T&A is never hidden; its type is set there. A `pendingQty` tab leaves out fully dispatched T&As. */
-export const rowsOfTab = (rows, tab) => rows.filter((row) => (row.cutting_type || CUTTING_SHEET_TABS[0].cuttingType) === tab.cuttingType && !(tab.pendingQty && isFullyDispatched(row)))
+/** A cutting sheet's completed T&A (behind Show completed): its last action is done or it is fully dispatched. */
+export const isCuttingRowCompleted = (row) => Boolean(row.is_completed) || isFullyDispatched(row)
 
-export const cuttingTabCounts = (rows) => Object.fromEntries(CUTTING_SHEET_TABS.map((tab) => [tab.value, rowsOfTab(rows, tab).length]))
+/** Every T&A of the tab; Machine also lists T&As with no Cutting Type yet, so a new T&A is never hidden; its type is set there. */
+export const rowsOfTab = (rows, tab) => rows.filter((row) => (row.cutting_type || CUTTING_SHEET_TABS[0].cuttingType) === tab.cuttingType)
+
+/** Tab badges: the rows a sheet lists with Show completed off, the "X" of its "X of Y T&As". */
+export const cuttingTabCounts = (rows) => Object.fromEntries(CUTTING_SHEET_TABS.map((tab) => [tab.value, hideCompleted(rowsOfTab(rows, tab), false, isCuttingRowCompleted).length]))
 
 export const sheetLayoutKey = (tab) => `${SHEET_LAYOUT_KEY}:${tab.cuttingType}`
 

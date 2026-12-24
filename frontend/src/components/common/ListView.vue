@@ -260,7 +260,7 @@
 					:header="columnLabel(column)"
 					:header-class="isNumericColumn(column) ? 'list-number-column' : ''"
 					:body-class="isNumericColumn(column) ? 'list-number-column' : ''"
-					:sortable="!unsortableColumns.includes(column.fieldname)"
+					:sortable="!column.computed && !unsortableColumns.includes(column.fieldname)"
 				>
 					<template #body="{ data }">
 						<slot :name="`cell-${column.fieldname}`" :row="data" :value="data[column.fieldname]">
@@ -572,9 +572,12 @@ const props = defineProps({
 	filters: { type: [Array, Object], default: () => [] },
 	initialAdvancedFilters: { type: Array, default: () => [] },
 	excludedFilterFields: { type: Array, default: () => [] },
+	/** Fieldnames shown as quick filters even when the DocType does not mark them In Standard Filter. */
+	quickFilterFields: { type: Array, default: () => [] },
 	defaultOrderBy: { type: String, default: "modified desc" },
 	defaultColumns: { type: Array, default: () => [] },
 	extraFields: { type: Array, default: () => [] },
+	extraColumns: { type: Array, default: () => [] },
 	unsortableColumns: { type: Array, default: () => [] },
 	initialPageSize: { type: Number, default: 50 },
 	minTableWidth: { type: String, default: "900px" },
@@ -696,7 +699,7 @@ const eligibleFields = computed(() => allowedFields.value.map((field) => ({
 	doctype: props.doctype,
 	link_filters: props.linkFilters[field.fieldname] ?? field.link_filters ?? "",
 	inListView: Boolean(field.in_list_view),
-	inStandardFilter: Boolean(field.in_standard_filter),
+	inStandardFilter: Boolean(field.in_standard_filter) || props.quickFilterFields.includes(field.fieldname),
 })))
 
 function isFilterableField(field) {
@@ -852,6 +855,7 @@ const columnOptions = computed(() =>
 const activeColumns = computed(() => [
 	{ fieldname: "name", fieldtype: "Data", label: "Name" },
 	...columnOptions.value.filter((column) => column.enabled && column.fieldname !== "name"),
+	...props.extraColumns.map((column) => ({ fieldtype: "Data", ...column, computed: true })),
 ])
 const mobileColumns = computed(() => {
 	const columns = activeColumns.value
@@ -1578,6 +1582,10 @@ function performBulkAction(action, row) {
 }
 
 function showBulkOutcome(action, result) {
+	if (result?.notice && !result.failed?.length) {
+		bulkNotice.value = result.notice
+		return
+	}
 	const outcome = bulkOutcome(action, result, customBulkAction(action))
 	if (!result.failed.length) {
 		bulkNotice.value = outcome.notice

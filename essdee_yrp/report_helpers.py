@@ -5,7 +5,8 @@ import json
 import frappe
 from frappe.utils import flt, get_time, getdate
 from six import string_types
-from yrp.stock.save_stock_items import group_items_for_ui
+
+from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 
 def _normalize_multiselect_filter(value):
@@ -177,7 +178,13 @@ def get_work_order_pending_report(
 				t1.name AS work_order,
 				t1.lot,
 				t1.process_name,
+				COALESCE(t1.supplier, '') AS supplier,
 				COALESCE(t1.supplier_name, t3.supplier_name, t1.supplier, '') AS supplier_name,
+				CASE
+					WHEN COALESCE(t1.includes_packing, 0) = 1
+						THEN COALESCE(t1.item, '')
+					ELSE COALESCE(i.name, NULLIF(iv.variant_of, ''), iv.name, '')
+				END AS item,
 				CASE
 					WHEN COALESCE(t1.includes_packing, 0) = 1
 						THEN COALESCE(t1.item, '')
@@ -240,6 +247,11 @@ def get_work_order_pending_report(
 				t1.supplier,
 				t1.supplier_name,
 				t3.supplier_name,
+				CASE
+					WHEN COALESCE(t1.includes_packing, 0) = 1
+						THEN COALESCE(t1.item, '')
+					ELSE COALESCE(i.name, NULLIF(iv.variant_of, ''), iv.name, '')
+				END,
 				CASE
 					WHEN COALESCE(t1.includes_packing, 0) = 1
 						THEN COALESCE(t1.item, '')

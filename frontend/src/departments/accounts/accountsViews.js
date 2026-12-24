@@ -227,6 +227,15 @@ export function hasValue(value) {
 	return value !== null && value !== undefined && String(value).trim() !== ""
 }
 
+/** One-line summary of the GRNs read from a Bill Tracking's supplier bill. */
+export function supplierBillNotice({ grns = [], unmatched = [] } = {}) {
+	if (!grns.length && !unmatched.length) return "No GRN numbers were found on the supplier bill."
+	const label = grns.length === 1 ? "GRN" : "GRNs"
+	const selected = `Selected ${grns.length} ${label} from the supplier bill.`
+	if (!unmatched.length) return selected
+	return `${selected} Not selected: ${unmatched.map((row) => `${row.grn} (${row.reason})`).join(", ")}`
+}
+
 export function queryValue(value) {
 	return Array.isArray(value) ? String(value[0] || "") : String(value || "")
 }

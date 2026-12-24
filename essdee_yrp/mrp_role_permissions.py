@@ -114,6 +114,32 @@ SIMPLE_CUTTING_GRANTS = {
 for doctype, permission_types in SIMPLE_CUTTING_GRANTS.items():
 	for role in ("Simple Cutting User", "Compacting User"):
 		MRP_ROLE_GRANTS.setdefault(doctype, {})[role] = permission_types
+# Purchase and Merch & Purchase Reports: Jobwork, Non Jobwork Issued Items and Purchase Audit, read-only.
+PURCHASE_REPORT_ROLES = ("Purchase User", "Purchase Manager", "Merchandiser", "Merch User", "Merch Manager")
+PURCHASE_REPORT_READS = {
+	# The reports' reference DocTypes.
+	**{doctype: ("read", "report") for doctype in ("YRP Stock Entry", "YRP Stock Ledger Entry")},
+	# Documents the report rows link to.
+	**{
+		doctype: READ
+		for doctype in (
+			"YRP Delivery Challan",
+			"YRP Work Order",
+			"YRP Goods Received Note",
+			"YRP Delivery Note",
+			"Purchase Order",
+			"SD YRP Finishing Plan",
+			"SD YRP Finishing Plan Dispatch",
+			"Supplier",
+			"Warehouse",
+			"SD YRP Lot",
+			"YRP Process",
+			"Item",
+			"Item Group",
+			"YRP Received Type",
+		)
+	},
+}
 # DocType -> permlevel -> role grants above level 0.
 PERMLEVEL_ROLE_GRANTS = {
 	# Accounts User sets Do Not Submit Invoice, the only permlevel 1 field.
@@ -135,12 +161,22 @@ MRP_REPORT_ROLES = {
 	"YRP Stock Balance": ("Merch User", "Merch Manager", "Simple Cutting User", "Compacting User"),
 	# Accounts Reports lists it; the GRN Report already allows Accounts roles.
 	"SD YRP DC Report": ("Accounts User", "Accounts Manager"),
+	**{
+		report: PURCHASE_REPORT_ROLES
+		for report in (
+			"SD YRP Jobwork Issued Items",
+			"SD YRP Non Jobwork Issued Items",
+			"SD YRP Purchase Audit Report",
+			# Purchase Audit rows open the Desk stock ledger.
+			"SD YRP Stock Ledger",
+		)
+	},
 }
 
 
 def ensure_mrp_role_permissions():
 	"""Match production MRP role access on shared YRP DocTypes and reports."""
-	for doctype, grants in MRP_ROLE_GRANTS.items():
+	for doctype, grants in get_role_grants().items():
 		if not frappe.db.exists("DocType", doctype):
 			continue
 		for role, permission_types in grants.items():
@@ -161,6 +197,16 @@ def ensure_mrp_role_permissions():
 			add_report_roles(report, roles)
 	if frappe.db.exists("Workflow", PROCESS_COST_WORKFLOW):
 		map_workflow_roles(PROCESS_COST_WORKFLOW)
+
+
+def get_role_grants():
+	"""MRP_ROLE_GRANTS plus the Purchase report reads, merged per DocType and role."""
+	grants = {doctype: dict(roles) for doctype, roles in MRP_ROLE_GRANTS.items()}
+	for doctype, permission_types in PURCHASE_REPORT_READS.items():
+		roles = grants.setdefault(doctype, {})
+		for role in PURCHASE_REPORT_ROLES:
+			roles[role] = tuple(dict.fromkeys((*roles.get(role, ()), *permission_types)))
+	return grants
 
 
 def grant_permissions(doctype, role, permission_types, permlevel=0):

@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import frappe
 
-from essdee_yrp.hr import web_workspace
+from essdee_yrp.hr import payroll, web_workspace
+from essdee_yrp.hr.hr_site import HrSite
 from essdee_yrp.overrides.bill_tracking import CANCEL_PENDING_STATUS
 
 
@@ -131,6 +132,21 @@ class TestBillTrackingActions(TestCase):
 			doc, action_permissions(), role_permissions(), can_acknowledge=False
 		)
 		self.assertTrue(allowed["request_cancel"]["allowed"])
+
+	def test_supplier_bill_upload_needs_write_and_an_uncancelled_bill(self):
+		submitted = FakeBillTracking(docstatus=1)
+		allowed = web_workspace.bill_tracking_actions(
+			submitted, action_permissions(), role_permissions(), can_acknowledge=False
+		)
+		self.assertTrue(allowed["upload_supplier_bill"]["allowed"])
+		read_only = web_workspace.bill_tracking_actions(
+			submitted, action_permissions(can_write=False), role_permissions(), can_acknowledge=False
+		)
+		self.assertFalse(read_only["upload_supplier_bill"]["allowed"])
+		cancelled = web_workspace.bill_tracking_actions(
+			FakeBillTracking(docstatus=2), action_permissions(), role_permissions(), can_acknowledge=False
+		)
+		self.assertFalse(cancelled["upload_supplier_bill"]["allowed"])
 
 	def test_bill_received_needs_unreceived_last_row(self):
 		doc = FakeBillTracking(
@@ -577,3 +593,49 @@ class TestBillTrackingDetails(TestCase):
 
 		self.assertEqual(result, {"gstin": "33ABCDE1234F1Z5", "pan": "ABCDE1234F"})
 		self.assertEqual(has_permission.call_args.kwargs, {"ptype": "read", "doc": "E2E-AHR-SUPPLIER", "throw": True})
+
+
+class TestPayrollCapability(TestCase):
+	def capability(self, roles, configured=True, user="someone@example.com"):
+		hr_site = HrSite("https://hr.example.com", "key", "secret") if configured else HrSite()
+		with (
+			patch.object(payroll.HrSite, "from_settings", return_value=hr_site),
+			patch.object(payroll.frappe, "get_roles", return_value=roles),
+			patch.object(payroll.frappe, "session", frappe._dict(user=user)),
+			patch.object(frappe, "has_permission", side_effect=AssertionError("payroll must not check local DocType permissions")),
+			patch.object(frappe.db, "exists", side_effect=AssertionError("payroll must not need the local DocType")),
+		):
+			return web_workspace.get_payroll_capability()
+
+	def test_hidden_without_hr_site_connection(self):
+		capability = self.capability(["HR Manager"], configured=False)
+		self.assertFalse(capability["can_read"])
+		self.assertFalse(capability["can_approve_pf"])
+		self.assertEqual(capability["desk_url"], "")
+
+	def test_hidden_without_hr_role(self):
+		capability = self.capability(["Employee"])
+		self.assertEqual(
+			{key: capability[key] for key in ("can_read", "can_create", "can_submit", "can_approve_pf", "desk_url")},
+			{"can_read": False, "can_create": False, "can_submit": False, "can_approve_pf": False, "desk_url": ""},
+		)
+
+	def test_hr_user_can_create_but_not_approve_or_submit(self):
+		capability = self.capability(["HR User"])
+		self.assertTrue(capability["can_read"])
+		self.assertTrue(capability["can_create"])
+		self.assertFalse(capability["can_submit"])
+		self.assertFalse(capability["can_approve_pf"])
+		self.assertEqual(capability["desk_url"], "https://hr.example.com")
+
+	def test_managers_can_approve_and_submit(self):
+		for roles, user in ((["HR Manager"], "hr@example.com"), (["System Manager"], "sm@example.com"), ([], "Administrator")):
+			with self.subTest(roles=roles, user=user):
+				capability = self.capability(roles, user=user)
+				self.assertTrue(capability["can_read"])
+				self.assertTrue(capability["can_submit"])
+				self.assertTrue(capability["can_approve_pf"])
+
+	def test_section_is_in_hr_capabilities(self):
+		with patch.object(web_workspace, "get_payroll_capability", return_value={"can_read": True}):
+			self.assertEqual(web_workspace.get_capabilities()["sections"]["payroll_process"], {"can_read": True})

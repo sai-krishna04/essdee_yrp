@@ -3,14 +3,13 @@
 		<Skeleton v-if="loading && !data" height="320px" />
 		<Message v-else-if="loadError" severity="error" :closable="false">{{ loadError }}</Message>
 		<template v-else-if="data">
-			<TimeAndActionHeader :data="data" :total="rows.length" :dated-count="datedCount" :unsaved-count="unsavedCount" :has-errors="counts.error > 0" :busy="busy" @revise="openRevise" @steps="stepsVisible = true" @split="splitVisible = true" @lot-detail="lotDetailVisible = true" @complete="completeVisible = true" @reverted="emit('reverted', $event)" @start-date-updated="reload" />
+			<TimeAndActionHeader :data="data" :total="rows.length" :dated-count="datedCount" :counts="counts" :unsaved-count="unsavedCount" :has-errors="counts.error > 0" :busy="busy" @revise="openRevise" @steps="stepsVisible = true" @split="splitVisible = true" @lot-detail="lotDetailVisible = true" @complete="completeVisible = true" @reverted="emit('reverted', $event)" @start-date-updated="reload" />
 			<TimeAndActionStepper :time-and-action="name" :rows="rows" />
 			<TimeAndActionTable :time-and-action="name" :rows="rows" :next-index="nextIndex" :chips="chips" :can-edit-suppliers="Boolean(data.can_edit_suppliers)" @actual="setActual" @reason="setReason" @edit-suppliers="editSuppliers" />
 			<Message v-if="error" severity="error" :closable="true" role="alert" @close="error = ''">{{ error }}</Message>
 			<footer class="ta-editor__savebar">
 				<div class="ta-editor__status">
-					<span class="ta-editor__counts"><b>{{ counts.done }}</b> done · <b class="is-overdue">{{ counts.overdue }}</b> overdue · <b>{{ counts.due }}</b> due · <b>{{ counts.blocked }}</b> blocked<template v-if="counts.error"> · <b class="is-overdue">{{ counts.error }}</b> to fix</template></span>
-					<span class="ta-impact" :class="`ta-impact--${impact.tone}`">
+					<span v-if="impact.text" class="ta-impact" :class="`ta-impact--${impact.tone}`">
 						<template v-if="impact.from"><i :class="impact.tone === 'late' ? 'pi pi-exclamation-circle' : 'pi pi-check'" aria-hidden="true" />Expected delivery moves {{ impact.from }} <i class="pi pi-arrow-right" aria-hidden="true" /> {{ impact.to }}, {{ impact.text }}</template>
 						<template v-else>{{ impact.text }}</template>
 					</span>
@@ -176,9 +175,6 @@ editor.load()
 .ta-editor { display: grid; align-content: start; min-width: 0; gap: 14px; padding: 18px; background: var(--erp-surface); border: 1px solid var(--erp-border); border-radius: var(--erp-radius-lg); }
 .ta-editor__savebar { position: sticky; bottom: 12px; z-index: 10; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; padding: 10px 14px; background: var(--erp-surface); border: 1px solid var(--erp-border); border-radius: var(--erp-radius-md); box-shadow: var(--erp-shadow-card); }
 .ta-editor__status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
-.ta-editor__counts { color: var(--erp-text-muted); font-size: 13px; }
-.ta-editor__counts b { color: var(--erp-text); }
-.ta-editor__counts b.is-overdue { color: var(--erp-danger); }
 .ta-impact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 5px 10px; font-size: 13px; font-weight: 500; border-radius: 7px; }
 .ta-impact--late { color: var(--erp-attention-text); background: var(--erp-attention-soft); border: 1px solid var(--erp-attention-border); }
 .ta-impact--early { color: var(--erp-success-text); background: var(--erp-success-soft); }
@@ -199,7 +195,7 @@ editor.load()
 	.ta-editor { gap: 10px; padding: 0; background: none; border: 0; }
 	.ta-editor__savebar { gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); border-radius: var(--erp-radius-md) var(--erp-radius-md) 0 0; }
 	.ta-editor__status { gap: 4px 10px; }
-	.ta-editor__counts, .ta-impact, .ta-editor__pending { font-size: 12px; }
+	.ta-impact, .ta-editor__pending { font-size: 12px; }
 	.ta-impact:not(.ta-impact--none) { padding: 3px 8px; }
 	.ta-editor__save { flex-wrap: nowrap; width: 100%; gap: 8px; margin-left: 0; }
 	.ta-editor__pending { flex: 1 1 auto; min-width: 0; }

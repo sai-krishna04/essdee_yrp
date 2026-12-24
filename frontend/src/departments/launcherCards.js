@@ -40,6 +40,7 @@ export const FINISHING_WORKSPACES = [
 
 export const HR_WORKSPACES = [
 	{ key: "bill_tracking", label: "Bill Tracking", description: "Track vendor bills from receipt to invoice.", icon: "pi pi-inbox", to: "/hr/bill-tracking" },
+	{ key: "payroll_process", label: "Payroll Process", description: "Weekly wages, PF approval, deductions and salary slips.", icon: "pi pi-wallet", to: "/hr/payroll-process" },
 	{ key: "reports", label: "Reports", description: "Attendance strength.", icon: "pi pi-chart-bar", to: "/hr/reports" },
 ]
 
@@ -51,6 +52,14 @@ export const SEWING_WORKSPACES = [
 	{ key: "stock_transfers", label: "Stock Transfers", description: "Stock Update, Stock Reconciliation, Stock Entry and Lot Transfer.", icon: "pi pi-arrow-right-arrow-left", to: "/sewing/stock-transfers" },
 	{ key: "reports", label: "Reports", description: "Review production reports for a Sewing Unit.", icon: "pi pi-chart-bar", to: "/sewing/reports" },
 	{ key: "attendance", label: "Attendance Report", description: "Review worker strength across all Sewing Units.", icon: "pi pi-users", to: "/sewing/attendance" },
+]
+
+export const IE_WORKSPACES = [
+	{ key: "ob", label: "OB Detail", description: "Operation Bulletin details, SAM, machine breakdown, takt time & budget costing.", icon: "pi pi-list-check", to: "/ie/ob" },
+	{ key: "line_allocation", label: "Line Allocation", description: "Daily floor roster for Operators, Helpers & Checkers with 1-click line transfers.", icon: "pi pi-users", to: "/ie/line-allocation" },
+	{ key: "hourly", label: "IE Hourly Entry", description: "Operator hourly output (dynamic 4h–15h+) & Checker AQL performance.", icon: "pi pi-clock", to: "/ie/hourly" },
+	{ key: "npt", label: "NPT Entry", description: "Fast downtime logging with mechanic response SLA and lost value costing.", icon: "pi pi-exclamation-triangle", to: "/ie/npt" },
+	{ key: "reports", label: "Reports", description: "Daily Cadre, Weekly WoW, WO Target, Monthly, Cost, NPT, Operator, Checker & Audit.", icon: "pi pi-chart-bar", to: "/ie/reports" },
 ]
 
 export const SALES_WORKSPACES = [

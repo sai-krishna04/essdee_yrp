@@ -24,6 +24,13 @@ export function getSupplierTaxIds(supplier) {
 	return callMethod(`${WORKSPACE_METHOD}.get_supplier_tax_ids`, { supplier })
 }
 
+export function getPreviousBillDepartment(supplier, excludeName = null) {
+	return callRead(`${BILL_TRACKING_OVERRIDE_METHOD}.get_previous_bill_department`, {
+		supplier,
+		exclude_name: excludeName || undefined,
+	})
+}
+
 export function saveBillTracking(values, options = {}) {
 	return callMethod(`${WORKSPACE_METHOD}.save_bill_tracking`, {
 		values,
@@ -79,4 +86,24 @@ export function getUserDepartments() {
 
 export function getDeliveryPersonSuggestions(supplier, search) {
 	return callMethod(`${DELIVERY_PERSON_METHOD}.get_last_ten_delivery_persons`, { supplier, search })
+}
+
+export function setSupplierBill(name, fileUrl) {
+	return callMethod("essdee_yrp.supplier_bill.grns.set_supplier_bill", { bill_tracking: name, file_url: fileUrl })
+}
+
+export function removeSupplierBill(name) {
+	return callMethod("essdee_yrp.supplier_bill.grns.remove_supplier_bill", { bill_tracking: name })
+}
+
+export function getBillTrackingScans(name) {
+	return callMethod("essdee_yrp.supplier_bill.scans.get_bill_tracking_scans", { bill_tracking: name })
+}
+
+export function getSupplierBillReading(name) {
+	return callMethod("essdee_yrp.supplier_bill.reading.get_supplier_bill_reading", { bill_tracking: name })
+}
+
+export function rereadSupplierBill(name) {
+	return callMethod("essdee_yrp.supplier_bill.reading.reread_supplier_bill", { bill_tracking: name })
 }

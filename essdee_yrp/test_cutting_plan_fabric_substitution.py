@@ -73,6 +73,7 @@ def generate_fixture(doc, index):
 		patch.object(cutting_plan, "_get_submitted_cutting_plan", return_value=doc),
 		patch.object(cutting_plan, "_build_cloth_requirement_rows", side_effect=requirements),
 		patch.object(cutting_plan, "substitution_index", return_value=index) as substitutions,
+		patch("essdee_yrp.cutting.plan_lot_refresh.refresh_items_from_lot", return_value=[]),
 	):
 		yield substitutions
 
@@ -196,7 +197,7 @@ class TestCuttingPlanFabricSubstitution(TestCase):
 			first_counts = cutting_plan.get_cloth1(doc.name)
 			first_rows = deepcopy(doc.cutting_plan_cloth_details)
 			second_counts = cutting_plan.get_cloth1(doc.name)
-		self.assertEqual(first_counts, {"cloth_requirements": 2, "accessory_requirements": 1, "substituted_rows": 1})
+		self.assertEqual(first_counts, {"cloth_requirements": 2, "accessory_requirements": 1, "substituted_rows": 1, "kept_colours": []})
 		self.assertEqual(second_counts, first_counts)
 		self.assertEqual(doc.cutting_plan_cloth_details, first_rows)
 		self.assertEqual([row.required_weight for row in first_rows], [60, 40])
@@ -212,7 +213,7 @@ class TestCuttingPlanFabricSubstitution(TestCase):
 		doc.set("cutting_plan_cloth_details", [cloth_row()])
 		with generate_fixture(doc, {}):
 			counts = cutting_plan.get_cloth1(doc.name)
-		self.assertEqual(counts, {"cloth_requirements": 1, "accessory_requirements": 1, "substituted_rows": 0})
+		self.assertEqual(counts, {"cloth_requirements": 1, "accessory_requirements": 1, "substituted_rows": 0, "kept_colours": []})
 		self.assertEqual(doc.cutting_plan_cloth_details, [cloth_row()])
 		doc.add_comment.assert_called_once()
 		self.assertTrue(doc.add_comment.call_args.kwargs["text"].startswith("Cloth Generated on "))

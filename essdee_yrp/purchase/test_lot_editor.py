@@ -144,6 +144,13 @@ class TestLotEditor(TestCase):
 		doc.is_transferred = 1
 		self.assertTrue(editor._lot_locks(doc, True, False)["order_details"])
 
+	def test_time_and_action_does_not_lock_order_details(self):
+		doc = frappe.new_doc("SD YRP Lot")
+		doc.name = "LOT-WITH-TA"
+		with patch.object(controller.SDYRPLot, "time_and_action", "TA-1"):
+			self.assertTrue(doc.has_time_and_action)
+			self.assertFalse(editor._lot_locks(doc, True, False)["order_details"])
+
 	def test_missing_and_stale_modified_are_rejected(self):
 		doc = self.live_lot()
 		for value, error in ((None, frappe.ValidationError), ("2000-01-01 00:00:00", frappe.TimestampMismatchError)):

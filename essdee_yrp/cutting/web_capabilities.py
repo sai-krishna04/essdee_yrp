@@ -6,6 +6,9 @@ import frappe
 
 from essdee_yrp.cutting.compacting.process_cost import ROLE as COMPACTING_ROLE
 from essdee_yrp.cutting.simple.config import get_user_simple_suppliers
+from essdee_yrp.essdee_yrp.doctype.sd_yrp_cutting_plan.sd_yrp_cutting_plan import (
+	has_merchandising_manager_role,
+)
 from essdee_yrp.fabric_store.web_workspace import get_stock_transfers_section
 
 WORKSPACE_DOCTYPES = {
@@ -50,6 +53,7 @@ def get_capabilities() -> dict[str, dict]:
 		key: _doctype_capability(doctype)
 		for key, doctype in WORKSPACE_DOCTYPES.items()
 	}
+	capabilities["cutting-plans"]["has_verification_tabs"] = has_merchandising_manager_role()
 	capabilities["reports"] = {
 		"can_read": _can_read_reports(),
 		"can_create": False,

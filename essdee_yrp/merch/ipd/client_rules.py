@@ -146,11 +146,11 @@ def cloth_cells(doc):
 	data = json_items(doc, "cutting_cloths_json")
 	if not data:
 		return []
-	names = [row.name1 for row in doc.get("cloth_detail") or []]
+	names = {(row.name1 or "").strip() for row in doc.get("cloth_detail") or []}
 	attributes = data.get("attributes") or []
 	keys = [attribute for attribute in attributes if attribute != "Cloth"]
 	for item in data["items"]:
-		if item.get("Cloth") not in names:
+		if (item.get("Cloth") or "").strip() not in names:
 			message = _("Some Cloth items not in the select list")
 			return [
 				problem(
@@ -205,7 +205,7 @@ def stitching_accessory_cells(doc):
 	data = json_items(doc, "stiching_accessory_json")
 	if not data:
 		return []
-	names = [row.name1 for row in doc.get("cloth_detail") or []]
+	names = {(row.name1 or "").strip() for row in doc.get("cloth_detail") or []}
 	for item in data["items"]:
 		key = stitching_accessory_key(data, item)
 		if is_blank(item.get("accessory_colour")):
@@ -219,7 +219,7 @@ def stitching_accessory_cells(doc):
 					"accessory_colour",
 				)
 			]
-		if item.get("cloth_type") not in names:
+		if (item.get("cloth_type") or "").strip() not in names:
 			message = _("Some Cloths not in the Accessory Select List")
 			return [
 				problem(

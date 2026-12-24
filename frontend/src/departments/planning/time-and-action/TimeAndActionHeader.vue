@@ -8,37 +8,35 @@
 				<span class="ta-head__name" title="T&A ID">{{ data.name }}</span>
 			</div>
 			<div class="ta-head__dates">
-				<span>Start: <strong>{{ formatDisplayDate(data.start_date, "") }}</strong></span>
+				<span>Master: <strong>{{ data.master }}</strong></span>
+				<span>Qty: <strong>{{ formatQty(data.qty) }}</strong></span>
+				<span>Start Date: <strong>{{ formatDisplayDate(data.start_date, "") }}</strong></span>
 				<span>Expected Delivery: <strong>{{ formatDisplayDate(data.end_date, "") }}</strong></span>
 				<span>{{ datedCount }} of {{ total }} dated</span>
+				<span class="ta-head__counts"><b>{{ counts.done }}</b> done · <b class="is-overdue">{{ counts.overdue }}</b> overdue · <b>{{ counts.due }}</b> due · <b>{{ counts.blocked }}</b> blocked<template v-if="counts.error"> · <b class="is-overdue">{{ counts.error }}</b> to fix</template></span>
 				<b class="ta-head__running" :class="`ta-head__running--${runningDelay.tone}`" title="Running delay: last action's Planned Date vs its Rescheduled or Actual Date, in working days">{{ runningDelay.text }}</b>
 			</div>
 		</div>
 		<div class="ta-head__actions">
-			<div class="ta-head__buttons">
-				<Button v-tooltip.left="{ value: REVISE_HELP, class: 'ta-head__tooltip' }" icon="pi pi-info-circle" text rounded severity="secondary" size="small" aria-label="What Revise Dates does" />
-				<Button label="Revise Dates" icon="pi pi-refresh" severity="secondary" outlined size="small" :disabled="busy || !data.can_revise" :title="data.can_revise ? 'Make the current Rescheduled Dates the new Freeze Dates' : 'Only the revised-date approver can revise, a limited number of times'" @click="emit('revise')" />
-				<UpdateStartDateButton v-if="data.can_update_start_date && !datedCount" :data="data" :disabled="busy || unsavedCount > 0" @updated="emit('start-date-updated')" />
-				<Button v-if="data.can_edit_steps" label="Update Action" icon="pi pi-list" severity="secondary" outlined size="small" :disabled="busy || unsavedCount > 0" :title="unsavedCount ? 'Save or discard your date changes first' : 'Add or remove actions'" @click="emit('steps')" />
-				<Button v-if="data.can_split" label="Split T&A" icon="pi pi-clone" severity="secondary" outlined size="small" :disabled="busy" title="Copy this T&A to other Lots; it continues here" @click="emit('split')" />
-				<Button v-if="data.can_view_lot_detail" label="Lot Detail" icon="pi pi-box" severity="secondary" outlined size="small" title="Cutting and process-wise delivered and received pieces, as in PPO Tracking" @click="emit('lot-detail')" />
-				<Button label="Complete T&A" icon="pi pi-check" size="small" :disabled="busy || !data.can_complete || hasErrors" @click="emit('complete')" />
-				<RevertTimeAndActionButton :data="data" :disabled="busy" @reverted="emit('reverted', $event)" />
-			</div>
-			<span class="ta-head__hint">{{ data.can_complete ? `All ${total} actions are dated` : `Complete unlocks when every action is dated · ${total - datedCount} left` }}</span>
+			<Button label="Revise Dates" icon="pi pi-refresh" severity="secondary" outlined size="small" :disabled="busy || !data.can_revise" :title="data.can_revise ? 'Make the current Rescheduled Dates the new Freeze Dates' : 'Only the revised-date approver can revise, a limited number of times'" @click="emit('revise')" />
+			<UpdateStartDateButton v-if="data.can_update_start_date && !datedCount" :data="data" :disabled="busy || unsavedCount > 0" @updated="emit('start-date-updated')" />
+			<Button v-if="data.can_edit_steps" label="Update Action" icon="pi pi-list" severity="secondary" outlined size="small" :disabled="busy || unsavedCount > 0" :title="unsavedCount ? 'Save or discard your date changes first' : 'Add or remove actions'" @click="emit('steps')" />
+			<Button v-if="data.can_split" label="Split T&A" icon="pi pi-clone" severity="secondary" outlined size="small" :disabled="busy" title="Copy this T&A to other Lots; it continues here" @click="emit('split')" />
+			<Button v-if="data.can_view_lot_detail" label="Lot Detail" icon="pi pi-box" severity="secondary" outlined size="small" title="Cutting and process-wise delivered and received pieces, as in PPO Tracking" @click="emit('lot-detail')" />
+			<Button label="Complete T&A" icon="pi pi-check" size="small" :disabled="busy || !data.can_complete || hasErrors" @click="emit('complete')" />
+			<RevertTimeAndActionButton :data="data" :disabled="busy" @reverted="emit('reverted', $event)" />
 		</div>
 	</header>
 </template>
 
 <script setup>
 import Button from "primevue/button"
-import Tooltip from "primevue/tooltip"
 import { computed } from "vue"
 
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
 import RevertTimeAndActionButton from "./RevertTimeAndActionButton.vue"
 import TimeAndActionChip from "./TimeAndActionChip.vue"
-import { REVISE_HELP, againstShortLabel, getRunningDelay } from "./timeAndAction.js"
+import { againstShortLabel, getRunningDelay } from "./timeAndAction.js"
 import UpdateStartDateButton from "./UpdateStartDateButton.vue"
 
 /** Cockpit header of one T&A: identity, dates, running delay and the T&A-level buttons. */
@@ -46,13 +44,14 @@ const props = defineProps({
 	data: { type: Object, required: true },
 	total: { type: Number, required: true },
 	datedCount: { type: Number, required: true },
+	counts: { type: Object, required: true },
 	unsavedCount: { type: Number, default: 0 },
 	hasErrors: { type: Boolean, default: false },
 	busy: { type: Boolean, default: false },
 })
 const emit = defineEmits(["revise", "steps", "split", "lot-detail", "complete", "reverted", "start-date-updated"])
-const vTooltip = Tooltip
 const runningDelay = computed(() => getRunningDelay(props.data.delay))
+const formatQty = (value) => (Number(value) || 0).toLocaleString("en-IN")
 </script>
 
 <style scoped>
@@ -69,22 +68,16 @@ const runningDelay = computed(() => getRunningDelay(props.data.delay))
 .ta-head__running--late { color: var(--erp-danger); }
 .ta-head__running--ok { color: var(--erp-success-text); }
 .ta-head__running--none { color: var(--erp-text-muted); }
-.ta-head__actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-left: auto; }
-.ta-head__buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
-.ta-head__hint { color: var(--erp-text-muted); font-size: var(--erp-font-size-caption); }
+.ta-head__counts b { color: var(--erp-text); }
+.ta-head__counts b.is-overdue { color: var(--erp-danger); }
+.ta-head__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-left: auto; }
 @media (max-width: 900px) {
-	.ta-head__actions { align-items: stretch; margin-left: 0; }
-	.ta-head__buttons { justify-content: flex-start; }
+	.ta-head__actions { justify-content: flex-start; margin-left: 0; }
 }
 @media (max-width: 640px) {
 	.ta-head { gap: 10px; padding-bottom: 10px; }
 	.ta-head__actions { width: 100%; }
-	.ta-head__buttons > :deep(.p-button) { flex: 1 1 calc(50% - 4px); min-height: 40px; }
-	.ta-head__buttons > :deep(.p-button-icon-only) { flex: none; width: 40px; }
+	.ta-head__actions > :deep(.p-button) { flex: 1 1 calc(50% - 4px); min-height: 40px; }
 	.ta-head__dates { gap: 2px 12px; }
 }
-</style>
-
-<style>
-.ta-head__tooltip { max-width: 320px; }
 </style>

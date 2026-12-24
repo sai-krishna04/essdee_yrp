@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import flt, getdate
 
 from essdee_yrp.cutting_allocation.schedule import CuttingRow, schedule_cutting_rows
+from essdee_yrp.finishing_allocation.schedule import add_working_days
 from essdee_yrp.leave_allocation.holidays import CUTTING_WORK_STATION_FIELDS, get_work_station_calendar
 from essdee_yrp.time_and_action.holidays import get_company_holidays, get_holiday_calendar
 from essdee_yrp.time_and_action.lot_progress import LotProgress
@@ -30,6 +31,21 @@ SNAPSHOT_FIELDS = (
 CUTTING_FIELDS = (*INPUT_FIELDS, *SNAPSHOT_FIELDS)
 
 
+def is_allocation_edit_user() -> bool:
+	"""The session user is the T and A Settings Allocation Edit User, the one user who edits the cutting sheets' Serial No
+	and Finishing Allocation Starts; blank means nobody."""
+	user = frappe.db.get_single_value(SETTINGS, "allocation_edit_user")
+	return bool(user) and user == frappe.session.user
+
+
+def check_allocation_edit_user(field_label: str):
+	if not is_allocation_edit_user():
+		frappe.throw(
+			_("Only the Allocation Edit User of T and A Settings can edit {0}.").format(_(field_label)),
+			frappe.PermissionError,
+		)
+
+
 def get_cutting_calendar(cutting_type: str):
 	"""The cutting type's Work Station leave days, else the Cutting Holiday List, else the Company's."""
 	work_station = frappe.db.get_single_value(SETTINGS, CUTTING_WORK_STATION_FIELDS[cutting_type])
@@ -44,12 +60,50 @@ def to_cutting_row(row) -> CuttingRow:
 	return CuttingRow(flt(row.qty), flt(row.cutting_target))
 
 
-def get_queue_start(queued):
-	"""The queue's typed start: the first row's, else the earliest left on a later row (the first row was re-prioritised)."""
-	if queued and queued[0].fixed_cutting_start_date:
-		return getdate(queued[0].fixed_cutting_start_date)
-	starts = [getdate(row.fixed_cutting_start_date) for row in queued if row.fixed_cutting_start_date]
+def get_queue_start(chain, ahead, closed, calendar):
+	"""The first scheduled row's typed start; a start left on a row `ahead` hands over to the working day after the closed rows' latest stored End, else the earliest left on a later row (the first row was re-prioritised)."""
+	if not chain:
+		return None
+	first = chain[0]
+	if first.fixed_cutting_start_date:
+		return getdate(first.fixed_cutting_start_date)
+	handed_over = [getdate(row.fixed_cutting_start_date) for row in ahead if row.fixed_cutting_start_date]
+	if handed_over:
+		return get_handed_over_start(
+			first, [row for row in ahead if row.name in closed], handed_over, calendar
+		)
+	starts = [getdate(row.fixed_cutting_start_date) for row in chain if row.fixed_cutting_start_date]
 	return min(starts) if starts else None
+
+
+def get_handed_over_start(first, closed_ahead, handed_over, calendar):
+	"""Closed rows ahead keep their dates, so the queue goes on after the last of them."""
+	ends = [getdate(row.planned_cutting_end_date) for row in closed_ahead if row.planned_cutting_end_date]
+	if ends:
+		return add_working_days(max(ends), 1, calendar)
+	return getdate(first.planned_cutting_start_date) if first.planned_cutting_start_date else min(handed_over)
+
+
+def get_cutting_rows(cutting_type: str) -> list[dict]:
+	"""Every T&A of a cutting type in priority order."""
+	return frappe.get_all(
+		TIME_AND_ACTION,
+		filters={"cutting_type": cutting_type},
+		fields=["name", "qty", "status", "against", "against_id", *CUTTING_FIELDS],
+		order_by="cutting_priority asc, name asc",
+	)
+
+
+def split_queue(rows) -> tuple[list, list, set[str]]:
+	"""(rows ahead of the first open one with a target, the chain from it on, closed names) of the queued rows in priority order.
+	Closed T&As (get_closed_names) inside the chain still push the next ones; open ones without a target get no dates."""
+	queued = [row for row in rows if flt(row.cutting_priority) > 0]
+	closed = get_closed_names(queued)
+	first = next(
+		(index for index, row in enumerate(queued) if row.name not in closed and flt(row.cutting_target) > 0),
+		len(queued),
+	)
+	return queued[:first], queued[first:], closed
 
 
 def keep_start_on_first_row(rows, first_name, start):
@@ -66,43 +120,34 @@ def keep_start_on_first_row(rows, first_name, start):
 
 def schedule_cutting_type(cutting_type: str) -> list[dict]:
 	"""Recompute and store every T&A of one cutting type; the single owner of the cutting dates.
-	Only the first queued T&A carries a typed start, the rest chain. Priority 0 or blank stays out of the queue and gets only a duration."""
-	rows = frappe.get_all(
-		TIME_AND_ACTION,
-		filters={"cutting_type": cutting_type},
-		fields=["name", "qty", *CUTTING_FIELDS],
-		order_by="cutting_priority asc, name asc",
-	)
-	queued = [row for row in rows if flt(row.cutting_priority) > 0]
-	start = get_queue_start(queued)
-	keep_start_on_first_row(rows, queued[0].name if queued else None, start)
+	The first open queued T&A carries the typed start, the rest chain. Closed T&As keep their stored dates; priority 0 or blank stays out of the queue and gets only a duration."""
+	rows = get_cutting_rows(cutting_type)
+	ahead, chain, closed = split_queue(rows)
 	calendar = get_cutting_calendar(cutting_type)
+	start = get_queue_start(chain, ahead, closed, calendar)
+	keep_start_on_first_row(rows, chain[0].name if chain else None, start)
 	results = dict(
 		zip(
-			[row.name for row in queued],
-			schedule_cutting_rows([to_cutting_row(row) for row in queued], start, calendar),
+			[row.name for row in chain],
+			schedule_cutting_rows([to_cutting_row(row) for row in chain], start, calendar),
 			strict=True,
 		)
 	)
 	for row in rows:
+		if row.name in closed:
+			continue
 		result = results.get(row.name) or schedule_cutting_rows([to_cutting_row(row)], None, calendar)[0]
 		store_snapshot(row, result.duration, result.start_date, result.end_date, result.dispatch_date)
 	return rows
 
 
 def get_queue_starts() -> set[str]:
-	"""Names of the T&As whose Start is typed: the first queued T&A of each cutting type."""
-	return {
-		name
-		for cutting_type in CUTTING_TYPES
-		for name in frappe.get_all(
-			TIME_AND_ACTION,
-			filters={"cutting_type": cutting_type, "cutting_priority": [">", 0]},
-			order_by="cutting_priority asc, name asc",
-			limit=1,
-			pluck="name",
-		)
-	}
+	"""Names of the T&As whose Start is typed: the first open queued T&A of each cutting type."""
+	starts = set()
+	for cutting_type in CUTTING_TYPES:
+		_ahead, chain, _closed = split_queue(get_cutting_rows(cutting_type))
+		starts.update(row.name for row in chain[:1])
+	return starts
 
 
 def store_snapshot(row, *values):
@@ -153,8 +198,8 @@ def get_pending_qty(qty, dispatched) -> float:
 	return max(flt(qty) - flt(dispatched), 0)
 
 
-def get_closed_names(rows, cutting_type: str) -> set[str]:
-	"""T&As the sheet hides by default: not In Progress, last action done, or on Manual fully dispatched."""
+def get_closed_names(rows) -> set[str]:
+	"""T&As the sheet hides by default: not In Progress, last action done, or fully dispatched."""
 	closed = {row.name for row in rows if row.status != OPEN_STATUS}
 	names = [row.name for row in rows if row.name not in closed]
 	if names:
@@ -168,8 +213,7 @@ def get_closed_names(rows, cutting_type: str) -> set[str]:
 				{"doctype": TIME_AND_ACTION, "names": tuple(names)},
 			)
 		)
-	if cutting_type == "Manual":
-		closed.update(get_fully_dispatched(row for row in rows if row.name not in closed))
+	closed.update(get_fully_dispatched(row for row in rows if row.name not in closed))
 	return closed
 
 
@@ -196,7 +240,7 @@ def resequence_priorities(
 		or_filters=[["cutting_priority", ">", 0], *([["name", "=", moved]] if ranked and moved else [])],
 		fields=["name", "cutting_priority", "status", "against", "against_id", "qty"],
 	)
-	closed = get_closed_names(rows, cutting_type)
+	closed = get_closed_names(rows)
 
 	def position(row):
 		tie = 0

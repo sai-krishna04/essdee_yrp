@@ -67,7 +67,7 @@ class SDYRPPOMaterialRequest(Document):
 					self.append(
 						"cloth_programs",
 						{
-							"selected": 1,
+							"selected": 0,
 							"lot": lot,
 							"cloth_item": table["cloth_item"],
 							"fabric_type": group["fabric_type"],
@@ -132,4 +132,5 @@ def make_purchase_order(name, delivery_location, delivery_date):
 	purchase_order.supplier = doc.supplier
 	purchase_order.is_yrp_managed = 1
 	purchase_order.naming_series = "YRP-PO-.YYYY.-"
+	purchase_order.po_material_request = doc.name
 	return purchase_order

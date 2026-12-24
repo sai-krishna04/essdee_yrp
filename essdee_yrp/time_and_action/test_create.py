@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import getdate
 
 from essdee_yrp.api.duplicate import get_duplicate_values
+from essdee_yrp.leave_allocation.holidays import set_holidays
 from essdee_yrp.time_and_action.create import create_time_and_action, get_schedule_preview
 from essdee_yrp.time_and_action.holidays import get_company_holidays
 from essdee_yrp.time_and_action.schedule import ScheduleRow, build_schedule
@@ -12,6 +13,7 @@ from essdee_yrp.time_and_action.testing import (
 	make_master,
 	use_company_holidays,
 )
+from essdee_yrp.time_and_action.update import update_start_date
 
 STEPS = [("TA-TEST-YARN", 2), ("TA-TEST-KNIT", 3), ("TA-TEST-TRIMS", 1), ("TA-TEST-CUT", 1)]
 DEPENDENCIES = {"TA-TEST-KNIT": ["TA-TEST-YARN"], "TA-TEST-CUT": ["TA-TEST-KNIT", "TA-TEST-TRIMS"]}
@@ -114,6 +116,36 @@ class TestCreateTimeAndAction(TimeAndActionTestCase):
 			work_stations=frappe.as_json({"TA-TEST-CUT": other}),
 		)
 		self.assertEqual(frappe.get_doc("SD YRP Time and Action", name).details[3].work_station, other)
+
+	def use_work_station_leave(self, *days):
+		default, _other = make_work_stations("TA-TEST-CUT")
+		set_holidays(
+			frappe.get_doc("YRP Work Station", default),
+			[{"holiday_date": day, "description": "Leave"} for day in days],
+		)
+		return default
+
+	def cut_dates(self, name):
+		row = frappe.get_doc("SD YRP Time and Action", name).details[3]
+		return str(row.date), str(row.rescheduled_date)
+
+	def test_action_dates_skip_the_work_station_leave_days(self):
+		self.use_work_station_leave("2026-11-10")
+		preview = {row["action"]: str(row["date"]) for row in get_schedule_preview(self.master.name, START)}
+		self.assertEqual((preview["TA-TEST-KNIT"], preview["TA-TEST-CUT"]), ("2026-11-07", "2026-11-11"))
+		name = create_time_and_action("SD YRP Lot", make_lot(), self.master.name, START)
+		self.assertEqual(self.cut_dates(name), ("2026-11-11", "2026-11-11"))
+
+	def test_saving_reschedules_with_the_work_station_leave_days(self):
+		name = create_time_and_action("SD YRP Lot", make_lot(), self.master.name, START)
+		self.assertEqual(self.cut_dates(name), ("2026-11-10", "2026-11-10"))
+		work_station = self.use_work_station_leave("2026-11-10", "2026-11-11")
+		doc = frappe.get_doc("SD YRP Time and Action", name)
+		doc.details[3].work_station = work_station
+		doc.save()
+		self.assertEqual(self.cut_dates(name), ("2026-11-10", "2026-11-12"))
+		update_start_date(name, START)
+		self.assertEqual(self.cut_dates(name), ("2026-11-12", "2026-11-12"))
 
 	def test_second_ta_for_same_lot_is_refused(self):
 		lot = make_lot()

@@ -13,7 +13,7 @@
 								<span class="ta-acts__meta">{{ row.department }} · {{ row.lead_time }}d lead<template v-if="row.work_station"> · <i class="pi pi-wrench" aria-hidden="true" /> {{ row.work_station }}</template></span>
 								<SupplierChips v-if="chips[row.action]?.length || canEditSuppliers" :chips="chips[row.action]" :action="row.action" :editable="canEditSuppliers" @edit="emit('edit-suppliers', row.action)" />
 							</div>
-							<div v-if="row.status === 'blocked'" class="ta-acts__waiting" :title="`Waiting for ${row.blockedBy.join(', ')}`"><i class="pi pi-lock" aria-hidden="true" /> Waiting for {{ row.blockedBy.join(", ") }}</div>
+							<div v-if="row.lockReason" class="ta-acts__waiting" :title="row.lockReason"><i class="pi pi-lock" aria-hidden="true" /> {{ row.lockReason }}</div>
 						</td>
 						<td class="ta-acts__planned" data-label="Planned / Freeze">
 							<div>P: {{ formatDisplayDate(row.planned_start_date, "") }}</div>
@@ -24,11 +24,11 @@
 							<template v-else>{{ formatDisplayDate(row.rescheduled_date, "") }}</template>
 						</td>
 						<td class="ta-acts__actual" data-label="Actual Date">
-							<DateField :model-value="row.inputValue" :aria-label="`Actual Date of ${row.action}`" :disabled="!row.editable" :invalid="Boolean(row.error)" :show-on-focus="false" @update:model-value="(value) => emit('actual', row, value)" />
+							<DateField :model-value="row.inputValue" :aria-label="`Actual Date of ${row.action}`" :title="row.lockReason || undefined" :disabled="!row.editable" :invalid="Boolean(row.error)" :show-on-focus="false" @update:model-value="(value) => emit('actual', row, value)" />
 							<span v-if="row.auto_actual_date && !row.edited" class="ta-acts__auto" title="Set automatically from the linked documents">auto</span>
 						</td>
 						<td class="ta-acts__reason" data-label="Reason">
-							<InputText v-if="row.editable" :model-value="row.reason || ''" size="small" fluid :invalid="row.needsReason" :placeholder="row.late ? 'Why late? Required' : 'Remarks (optional)'" :aria-label="`Reason for ${row.action}`" @update:model-value="(value) => emit('reason', row, value)" />
+							<InputText v-if="row.reasonEditable" :model-value="row.reason || ''" size="small" fluid :invalid="row.needsReason" :placeholder="row.late ? 'Why late? Required' : 'Remarks (optional)'" :aria-label="`Reason for ${row.action}`" @update:model-value="(value) => emit('reason', row, value)" />
 							<span v-else-if="row.reason">{{ row.reason }}</span>
 							<span v-else class="ta-subtle">—</span>
 						</td>
@@ -84,7 +84,7 @@ const delay = (row) => (row.error ? null : getDelay(row))
 .ta-table { position: relative; min-width: 0; max-height: max(320px, calc(100vh - 500px)); overflow: auto; border: 1px solid var(--erp-border); border-radius: var(--erp-radius-md); }
 .ta-acts { table-layout: fixed; min-width: 950px; }
 .ta-col-action { width: 34%; } .ta-col-planned { width: 128px; } .ta-col-rescheduled { width: 112px; }
-.ta-col-actual { width: 178px; } .ta-col-reason { width: 18%; } .ta-col-delay { width: 112px; } .ta-col-consumed { width: 92px; }
+.ta-col-actual { width: 178px; } .ta-col-reason { width: 18%; } .ta-col-delay { width: 132px; } .ta-col-consumed { width: 128px; }
 .ta-table .ta-acts.erp-data-table > thead > tr > th { position: sticky; top: 0; z-index: 2; padding: 9px 12px; color: var(--erp-text-secondary); font-size: var(--erp-font-size-min); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; background: var(--erp-report-head-bg); border-bottom: 1px solid var(--erp-border-strong); }
 .ta-table .ta-acts.erp-data-table > tbody > tr > td { padding: 9px 12px; vertical-align: middle; background: var(--ta-row-bg, transparent); border-bottom: 1px solid var(--erp-border); box-shadow: var(--ta-hover, 0 0 #0000); }
 .ta-table .ta-acts.erp-data-table > tbody > tr > td:first-child { box-shadow: var(--ta-row-mark, 0 0 #0000), var(--ta-hover, 0 0 #0000); }
@@ -121,7 +121,7 @@ const delay = (row) => (row.error ? null : getDelay(row))
 .ta-acts__auto { display: inline-block; margin-top: 3px; padding: 0 6px; color: var(--erp-info); font-size: var(--erp-font-size-min); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: var(--erp-info-soft); border-radius: 4px; }
 .ta-acts :deep(.p-inputtext.p-inputtext-sm) { height: 32px; }
 .ta-acts__right { text-align: right; }
-.ta-acts__delay { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.ta-acts__delay { font-size: 16px; font-weight: 700; white-space: nowrap; }
 .ta-acts td.ta-acts__consumed { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ta-acts__delay--late { color: var(--erp-danger); }
 .ta-acts__delay--ok { color: var(--erp-success-text); }

@@ -9,6 +9,7 @@ const read = path => fs.readFileSync(new URL(path, import.meta.url), "utf8")
 function mountMatrix(props) {
 	const component = loadComponent(new URL("../src/departments/sewing/components/SewingReportMatrix.vue", import.meta.url).pathname, {
 		"../../../components/reports/inlineFilters.js": { columnTotal: () => 0 },
+		"../../../components/reports/ReportDocumentLink.vue": Vue.defineComponent({ props: ["label", "name"], setup: (linkProps) => () => Vue.h("span", linkProps.label ?? linkProps.name) }),
 		"../../../components/reports/ReportFilterRow.vue": Vue.defineComponent({ render: () => null }),
 		"../../../composables/useInlineFilters.js": { useInlineFilters: () => ({ filteredRows: Vue.ref([]), isFiltered: Vue.ref(false) }) },
 	})
@@ -31,7 +32,7 @@ test("Sewing report matrix shows Date columns as DD-MM-YYYY and leaves other cel
 test("Sewing report date columns declare the Date fieldtype", () => {
 	assert.match(read("../src/departments/sewing/reports/SewingMonthlySummary.vue"), /\{ key: "date", label: "Date", fieldtype: "Date" \}/)
 	assert.match(read("../src/departments/sewing/reports/SewingItemSummary.vue"), /\{ key: "date", label: "Date", fieldtype: "Date" \}/)
-	assert.match(read("../src/departments/sewing/reports/SewingStatusSummary.vue"), /dateColumns = new Set\(\["FI Date", "Input Date", "Last Sewing Output"\]\)/)
+	assert.match(read("../src/departments/sewing/reports/SewingStatusSummary.vue"), /dateColumns = new Set\(\["FI Date", "Input Date", "Delivered Date", "Last Sewing Output"\]\)/)
 })
 
 test("Sewing Entries groups use the shared date helper", () => {

@@ -9,6 +9,21 @@ from essdee_yrp.cloth_execution import (
 	get_supported_execution_route,
 	qualifies_cloth_transaction,
 )
+from essdee_yrp.secondary_uom.returns import (
+	add_return_secondary_rules,
+	get_return_secondary_quantities,
+	set_return_secondary_quantities,
+)
+
+
+@frappe.whitelist()
+def get_return_delivery_items(doc_name):
+	"""The base returnable rows, with each row's secondary rule and returnable Secondary Qty."""
+	from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
+		get_return_delivery_items as get_base_return_delivery_items,
+	)
+
+	return add_return_secondary_rules(get_base_return_delivery_items(doc_name), doc_name)
 
 
 @frappe.whitelist()
@@ -18,10 +33,14 @@ def create_return_grn(doc_name, items, received_type=None, cut_panel_movement=No
 		create_return_grn as create_base_return_grn,
 	)
 
+	items = frappe.parse_json(items) if isinstance(items, str) else items
+	secondary_quantities = get_return_secondary_quantities(doc_name, items)
 	name = create_base_return_grn(doc_name, items, received_type)
-	if cut_panel_movement:
+	if cut_panel_movement or secondary_quantities:
 		grn = frappe.get_doc("YRP Goods Received Note", name)
-		grn.cut_panel_movement = cut_panel_movement
+		if cut_panel_movement:
+			grn.cut_panel_movement = cut_panel_movement
+		set_return_secondary_quantities(grn, secondary_quantities)
 		grn.save()
 	return name
 
@@ -35,16 +54,21 @@ def onload(doc, method=None):
 	if not doc.get("cut_panel_movement"):
 		return
 
-	from yrp.stock.save_stock_items import group_items_for_ui
-
+	from essdee_yrp.cutting.movement import (
+		mark_cpm_locked_cells,
+		with_missing_work_order_deliverables,
+	)
 	from essdee_yrp.item_matrix import normalize_item_matrix_row_indexes
+	from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
+	rows = with_missing_work_order_deliverables(doc)
+	item_details = group_items_for_ui(
+		normalize_item_matrix_row_indexes(rows),
+		"YRP Delivery Challan",
+	)
 	doc.set_onload(
 		"item_details",
-		group_items_for_ui(
-			normalize_item_matrix_row_indexes(doc.get("items") or []),
-			"YRP Delivery Challan",
-		),
+		mark_cpm_locked_cells(item_details, doc.get("cut_panel_movement")),
 	)
 
 
@@ -97,11 +121,13 @@ def sync_exact_source_contract(doc):
 	]
 	if not rows:
 		return
+	has_fabric_type = frappe.db.has_column("YRP Work Order Deliverables", "fabric_type")
+	ft_select = ", IFNULL(fabric_type, '') AS fabric_type" if has_fabric_type else ", '' AS fabric_type"
 	targets = {
 		row.name: row
 		for row in frappe.db.sql(
-			"""
-			SELECT name, additional_parameters
+			f"""
+			SELECT name, additional_parameters{ft_select}
 			FROM `tabYRP Work Order Deliverables`
 			WHERE parent = %(work_order)s
 				AND name IN %(names)s
@@ -118,6 +144,10 @@ def sync_exact_source_contract(doc):
 		target = targets.get(row.ref_docname)
 		if target:
 			row.additional_parameters = target.get("additional_parameters")
+			if target.get("fabric_type") and hasattr(row, "set"):
+				row.set("fabric_type", target.get("fabric_type"))
+			elif target.get("fabric_type"):
+				row["fabric_type"] = target.get("fabric_type")
 
 
 def requires_exact_source_lifecycle(doc):
@@ -382,3 +412,149 @@ def sync_cutting_plan_received_cloth(doc, method=None):
 		pluck="name",
 	):
 		rebuild_received_cloth(frappe.get_doc("SD YRP Cutting Plan", name))
+
+
+def _get_other_lot_transfer_rows(doc):
+	"""Return DC item & correction rows with positive delivery quantity."""
+	rows = []
+	for row in (doc.get("items") or []) + (doc.get("correction_items") or []):
+		qty = flt(row.get("delivered_quantity") or row.get("qty"))
+		if qty > 0 and row.get("item_variant"):
+			rows.append((row, qty))
+	return rows
+
+
+def _has_submitted_other_lot_transfer(doc):
+	transfer_name = doc.get("other_lot_transfer")
+	if not transfer_name:
+		return False
+	return cint(frappe.db.get_value("SD YRP Lot Transfer", transfer_name, "docstatus")) == 1
+
+
+def clear_stale_other_lot_transfer(doc):
+	"""Clear a copied/cancelled Lot Transfer link on a draft or amended DC before link validation."""
+	if doc.get("other_lot_transfer") and not _has_submitted_other_lot_transfer(doc):
+		doc.other_lot_transfer = None
+
+
+def validate_other_lot_fetch(doc, method=None):
+	"""Validate Fetch from other Lot inputs on draft save and submit."""
+	del method
+	if cint(doc.get("docstatus")) not in (0, 1):
+		return
+	if not doc.meta.get_field("fetch_from_other_lot"):
+		return
+	if _has_submitted_other_lot_transfer(doc):
+		if doc.name and frappe.db.exists("YRP Delivery Challan", doc.name):
+			saved = frappe.db.get_value(
+				"YRP Delivery Challan",
+				doc.name,
+				["fetch_from_other_lot", "source_lot", "other_lot_transfer"],
+				as_dict=True,
+			)
+			if saved:
+				doc.fetch_from_other_lot = saved.fetch_from_other_lot
+				doc.source_lot = saved.source_lot
+				doc.other_lot_transfer = saved.other_lot_transfer
+		return
+	clear_stale_other_lot_transfer(doc)
+	if not cint(doc.get("fetch_from_other_lot")):
+		doc.source_lot = None
+		return
+
+	source_lot = (doc.get("source_lot") or "").strip()
+	target_lot = (doc.get("lot") or "").strip()
+	if not source_lot:
+		frappe.throw(_("Select a Source Lot to fetch from."))
+	if not frappe.db.exists("SD YRP Lot", source_lot):
+		frappe.throw(_("Source Lot {0} does not exist.").format(source_lot))
+	if not target_lot:
+		frappe.throw(_("Work Order Lot is required before fetching from another Lot."))
+	if source_lot == target_lot:
+		frappe.throw(
+			_("Source Lot must be different from the Work Order Lot ({0}).").format(target_lot)
+		)
+	if not doc.get("from_warehouse"):
+		frappe.throw(_("Select From Warehouse before fetching from another Lot."))
+	if not _get_other_lot_transfer_rows(doc):
+		frappe.throw(
+			_("Enter at least one item quantity greater than zero before transferring from Lot {0}.").format(
+				source_lot
+			)
+		)
+	frappe.has_permission("SD YRP Lot Transfer", ptype="create", throw=True)
+	frappe.has_permission("SD YRP Lot Transfer", ptype="submit", throw=True)
+
+
+def execute_other_lot_transfer(doc, method=None):
+	"""Create and submit an SD YRP Lot Transfer from source_lot to doc.lot on DC submit."""
+	del method
+	if cint(doc.get("docstatus")) != 1:
+		return
+	if not doc.meta.get_field("fetch_from_other_lot") or not cint(doc.get("fetch_from_other_lot")):
+		return
+	source_lot = (doc.get("source_lot") or "").strip()
+	target_lot = (doc.get("lot") or "").strip()
+	if not source_lot or not target_lot or _has_submitted_other_lot_transfer(doc):
+		return
+
+	transfer_rows = _get_other_lot_transfer_rows(doc)
+	if not transfer_rows:
+		return
+
+	from yrp.stock.dimensions import get_dimension_fieldnames
+
+	extra_dimensions = [
+		fieldname
+		for fieldname in get_dimension_fieldnames()
+		if fieldname not in ("lot", "received_type")
+	]
+	transfer = frappe.new_doc("SD YRP Lot Transfer")
+	transfer.edit_posting_date_and_time = 1
+	transfer.posting_date = doc.posting_date
+	transfer.posting_time = doc.posting_time
+	transfer.comments = _("Created from Delivery Challan {0} ({1} -> {2})").format(
+		doc.name, source_lot, target_lot
+	)
+	for row, qty in transfer_rows:
+		item_payload = {
+			"item": row.item_variant,
+			"from_lot": source_lot,
+			"to_lot": target_lot,
+			"warehouse": doc.from_warehouse,
+			"received_type": row.get("received_type") or "Accepted",
+			"qty": qty,
+			"uom": row.uom,
+			"set_combination": row.get("set_combination"),
+			"secondary_qty": flt(row.get("secondary_qty")),
+			"secondary_uom": row.get("secondary_uom"),
+			"secondary_quantities": row.get("secondary_quantities"),
+		}
+		for fieldname in extra_dimensions:
+			if row.get(fieldname) not in (None, ""):
+				item_payload[fieldname] = row.get(fieldname)
+		transfer.append("items", item_payload)
+
+	transfer.insert()
+	transfer.submit()
+	doc.db_set("other_lot_transfer", transfer.name, update_modified=False)
+	doc.other_lot_transfer = transfer.name
+
+
+def validate_other_lot_transfer_cancel(doc, method=None):
+	"""Ensure the user can cancel the linked SD YRP Lot Transfer when cancelling the DC."""
+	del method
+	if _has_submitted_other_lot_transfer(doc):
+		frappe.has_permission("SD YRP Lot Transfer", ptype="cancel", throw=True)
+
+
+def cancel_other_lot_transfer(doc, method=None):
+	"""Cancel the auto-created SD YRP Lot Transfer after its Delivery Challan is cancelled."""
+	del method
+	transfer_name = doc.get("other_lot_transfer")
+	if not transfer_name or not frappe.db.exists("SD YRP Lot Transfer", transfer_name):
+		return
+	transfer = frappe.get_doc("SD YRP Lot Transfer", transfer_name)
+	if cint(transfer.docstatus) != 1:
+		return
+	transfer.cancel()

@@ -104,11 +104,11 @@ class TestFinishingAllocationLeaveDays(TimeAndActionTestCase):
 		doc = make_allocation(UNITS[0], "2026-12-01", [{"lot": self.lot, "target": 12000}])
 		doc.work_station = self.work_station
 		doc.save()
-		self.assertEqual(row_dates(doc)[0], ("2026-12-01", "2026-12-03", "2026-12-04"))
+		self.assertEqual(row_dates(doc)[0], ("2026-12-01", "2026-12-03"))
 		result = save(self.work_station, ["2026-12-02"])
 		self.assertEqual(result["rescheduled"]["finishing_allocations"], [doc.name])
 		doc.reload()
-		self.assertEqual(row_dates(doc)[0], ("2026-12-01", "2026-12-04", "2026-12-05"))
+		self.assertEqual(row_dates(doc)[0], ("2026-12-01", "2026-12-04"))
 
 
 class TestCuttingAllocationLeaveDays(TimeAndActionTestCase):

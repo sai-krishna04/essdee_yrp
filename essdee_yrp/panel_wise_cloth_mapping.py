@@ -81,7 +81,9 @@ def get_cloth_matrix_context(doc):
 		attribute_values[attribute] = values
 
 	cloth_options = _unique(
-		row.get("name1") for row in doc.get("cloth_detail") or [] if row.get("name1") and row.get("cloth")
+		row.get("name1").strip()
+		for row in doc.get("cloth_detail") or []
+		if (row.get("name1") or "").strip() and row.get("cloth")
 	)
 	return {
 		"attributes": attributes,
@@ -278,7 +280,7 @@ def expand_panel_wise_cloth_mapping_matrix(matrix, context):
 			for packing, cell in (row.get("values") or {}).items():
 				if packing not in expected_packings:
 					frappe.throw(_("Invalid colour column in Cloth Mapping: {0}.").format(packing))
-				cloth = (cell or {}).get("cloth")
+				cloth = ((cell or {}).get("cloth") or "").strip()
 				if not cloth:
 					continue
 				if cloth not in valid_cloths:

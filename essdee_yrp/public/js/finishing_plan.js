@@ -184,8 +184,8 @@ frappe.ui.form.on("SD YRP Finishing Plan", {
                     let d = new frappe.ui.Dialog({
                         title: "Select Colour and Size to Print Finishing Inward",
                         fields: [
-                            { "fieldname": "colours", "fieldtype": "MultiCheck", "label": "Colour", "columns": 4, "options": options(r.message.colours), "on_change": () => toggle_print() },
-                            { "fieldname": "sizes", "fieldtype": "MultiCheck", "label": "Size", "columns": 4, "options": options(r.message.sizes), "on_change": () => toggle_print() },
+                            { "fieldname": "colours", "fieldtype": "MultiCheck", "label": "Colour", "columns": 4, "options": options(r.message.colours), "sort_options": 0, "on_change": () => toggle_print() },
+                            { "fieldname": "sizes", "fieldtype": "MultiCheck", "label": "Size", "columns": 4, "options": options(r.message.sizes), "sort_options": 0, "on_change": () => toggle_print() },
                         ],
                         primary_action_label: "Print",
                         primary_action() {

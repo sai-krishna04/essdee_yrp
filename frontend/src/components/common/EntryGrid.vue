@@ -1,5 +1,5 @@
 <template>
-	<section ref="gridRoot" tabindex="-1" class="entry-grid" :class="{ 'entry-grid--readonly': readonly, 'entry-grid--header-fill': hasAnyHeaderFill }" :aria-label="ariaLabel || title">
+	<section ref="gridRoot" tabindex="-1" class="entry-grid" :class="{ 'entry-grid--readonly': readonly, 'entry-grid--header-fill': hasAnyHeaderFill, 'entry-grid--grouped': columnGroups }" :aria-label="ariaLabel || title">
 		<header v-if="hasToolbar" class="entry-grid__toolbar">
 			<strong v-if="title">{{ title }}</strong>
 			<span v-if="unitHint" class="entry-grid__unit">{{ unitHint }}</span>
@@ -16,7 +16,7 @@
 				class="entry-grid__table"
 				role="grid"
 				:aria-label="ariaLabel || title"
-				:aria-rowcount="rows.length + 1"
+				:aria-rowcount="rows.length + headerRowCount"
 				:aria-colcount="gridColumns.length + 1 + (isRemovable ? 1 : 0)"
 				:aria-readonly="readonly || undefined"
 				:style="tableStyle"
@@ -33,17 +33,24 @@
 					<col v-if="hasTrailingColumn" :style="{ width: `${TRAILING_WIDTH}px` }">
 				</colgroup>
 				<thead>
-					<tr role="row" aria-rowindex="1">
+					<tr v-if="columnGroups" role="row" aria-rowindex="1" class="entry-grid__group-row">
+						<th aria-hidden="true" v-if="isRemovable" class="entry-grid__select" />
+						<th aria-hidden="true" class="entry-grid__corner" />
+						<th v-for="group in columnGroups" :key="group.key" scope="colgroup" :colspan="group.span" class="entry-grid__group-header">{{ group.label }}</th>
+						<th aria-hidden="true" v-if="hasRowTotals" />
+						<th aria-hidden="true" v-if="hasTrailingColumn" />
+					</tr>
+					<tr role="row" :aria-rowindex="headerRowCount">
 						<th v-if="isRemovable" scope="col" class="entry-grid__select" @keydown.stop><input type="checkbox" class="entry-grid__checkbox" :checked="rowSelection.isAllSelected.value" :indeterminate="rowSelection.isPartlySelected.value" :disabled="!selectableKeys.length" :aria-label="`Select all ${title || ariaLabel || 'grid'} rows`" @change="rowSelection.toggleAll($event.target.checked)"></th>
 						<th scope="col" class="entry-grid__corner" :class="{ 'entry-grid__index': isIndexHeader }" role="columnheader">{{ rowHeaderLabel }}</th>
 						<template v-for="(column, colIndex) in gridColumns" :key="column.key">
-							<th v-if="readonly || !column.fill" scope="col" role="columnheader" class="entry-grid__column-header" :class="alignClass(column)" :style="{ minWidth: `${columnMinWidth(column)}px` }">{{ column.label }}<span v-if="columnResize.isResizable(colIndex)" class="report-col-resize child-grid-resize" aria-hidden="true" title="Drag to resize. Double-click to fit." @pointerdown="columnResize.start($event, colIndex)" @dblclick.prevent="columnResize.fit($event, colIndex)" /></th>
-							<th v-else scope="col" role="columnheader" class="entry-grid__column-header entry-grid__fill-header" :class="alignClass(column)" :style="{ minWidth: `${headerMinWidth(column)}px` }">
-								<span class="entry-grid__heading">{{ column.label }}</span>
+							<th v-if="readonly || !column.fill" scope="col" role="columnheader" class="entry-grid__column-header" :class="alignClass(column)" :style="{ minWidth: `${columnMinWidth(column)}px` }">{{ column.heading || column.label }}<span v-if="columnResize.isResizable(colIndex)" class="report-col-resize child-grid-resize" aria-hidden="true" title="Drag to resize. Double-click to fit." @pointerdown="columnResize.start($event, colIndex)" @dblclick.prevent="columnResize.fit($event, colIndex)" /></th>
+							<th v-else scope="col" role="columnheader" class="entry-grid__column-header entry-grid__fill-header" :class="[alignClass(column), { 'entry-grid__fill-header--compact': column.compact }]" :style="{ minWidth: `${headerMinWidth(column)}px` }">
+								<span class="entry-grid__heading" :title="column.compact ? column.label : undefined"><span class="entry-grid__heading-text">{{ column.heading || column.label }}</span><Button v-if="column.compact" icon="pi pi-arrow-down" text size="small" class="entry-grid__compact-fill" :aria-label="`Fill ${column.label} column`" title="Fill this column" @keydown.stop @click="applyFill(colIndex)" /></span>
 								<div class="entry-grid__fill" @keydown.stop @copy.stop @paste.stop>
-									<LinkField v-if="isChoiceColumn(column)" :ref="(element) => setFillEditor(column.key, element)" class="entry-grid__link" :model-value="fillTexts[column.key] || ''" :doctype="column.doctype || ''" :filters="column.filters || {}" :search-handler="choiceSearch(column)" :show-open-button="false" :show-validation-message="false" placeholder="Select" :aria-label="`Fill ${column.label}`" :invalid="Boolean(fillErrors[column.key])" @update:model-value="setFillText(column.key, $event)" @validation="fillErrors[column.key] = $event.message" />
+									<LinkField v-if="isChoiceColumn(column)" :ref="(element) => setFillEditor(column.key, element)" class="entry-grid__link" :model-value="fillTexts[column.key] || ''" :doctype="column.doctype || ''" :filters="column.filters || {}" :search-handler="choiceSearch(column)" :dropdown="!column.compact" :show-open-button="false" :show-validation-message="false" placeholder="Select" :aria-label="`Fill ${column.label}`" :invalid="Boolean(fillErrors[column.key])" @update:model-value="setFillText(column.key, $event)" @validation="fillErrors[column.key] = $event.message" />
 									<input v-else :value="fillTexts[column.key] || ''" class="entry-grid__box entry-grid__fill-input" :inputmode="column.type === 'number' ? 'decimal' : undefined" :placeholder="column.type === 'number' ? 'Value' : 'Text'" :aria-label="`Fill ${column.label}`" @input="setFillText(column.key, $event.target.value)" @keydown.enter.prevent="applyFill(colIndex)">
-									<Button label="Fill" outlined :aria-label="`Fill ${column.label} column`" @click="applyFill(colIndex)" />
+									<Button v-if="!column.compact" label="Fill" outlined :aria-label="`Fill ${column.label} column`" @click="applyFill(colIndex)" />
 								</div>
 								<small v-if="fillErrors[column.key]" class="entry-grid__fill-error" role="alert">{{ fillErrors[column.key] }}</small>
 								<span v-if="columnResize.isResizable(colIndex)" class="report-col-resize child-grid-resize" aria-hidden="true" title="Drag to resize. Double-click to fit." @pointerdown="columnResize.start($event, colIndex)" @dblclick.prevent="columnResize.fit($event, colIndex)" />
@@ -54,9 +61,9 @@
 					</tr>
 				</thead>
 				<tbody>
-					<tr v-for="(row, rowIndex) in rows" :key="row.key" role="row" :aria-rowindex="rowIndex + 2">
+					<tr v-for="(row, rowIndex) in rows" :key="row.key" role="row" :aria-rowindex="rowIndex + 1 + headerRowCount">
 						<td v-if="isRemovable" class="entry-grid__select" @keydown.stop><input type="checkbox" class="entry-grid__checkbox" data-row-select tabindex="-1" :checked="rowSelection.isSelected(row.key)" :disabled="row.removable === false" :aria-label="`Select ${row.label}`" @change="rowSelection.toggle(row.key, $event.target.checked)"></td>
-						<th scope="row" role="rowheader" class="entry-grid__row-header" :class="{ 'entry-grid__index': isIndexHeader }"><DocumentLink v-if="row.link_doctype" :doctype="row.link_doctype" :name="row.link_name" :label="row.label" /><template v-else>{{ row.label }}</template></th>
+						<th scope="row" role="rowheader" class="entry-grid__row-header" :class="{ 'entry-grid__index': isIndexHeader }"><div v-if="hasRowFill" class="entry-grid__row-fill" @keydown.stop><span>{{ row.label }}</span><Button v-if="!row.readonly" icon="pi pi-arrow-right" text size="small" :aria-label="`Fill ${row.label} row`" :title="rowFillTitle(row)" @click="applyRowFill(rowIndex)" /></div><DocumentLink v-else-if="row.link_doctype" :doctype="row.link_doctype" :name="row.link_name" :label="row.label" /><template v-else>{{ row.label }}</template></th>
 						<td
 							v-for="(column, colIndex) in gridColumns"
 							:key="column.key"
@@ -109,7 +116,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, useId, watch } from "
 
 import LinkField from "./LinkField.vue"
 import ChildGridSettings from "./childGrid/ChildGridSettings.vue"
-import { enterTarget, isRowBlank, labelWidth, layoutWidths, minColumnWidth } from "./childGrid/childGridColumns.js"
+import { enterTarget, isConfigurable, isRowBlank, labelWidth, layoutWidths, minColumnWidth } from "./childGrid/childGridColumns.js"
 import { isCaretAtEdge } from "./childGrid/entryTable.js"
 import { useRowSelection } from "./childGrid/rowSelection.js"
 import { useColumnResize } from "./childGrid/useColumnResize.js"
@@ -128,6 +135,8 @@ import {
 	fillColumn,
 	fillDown,
 	fillRight,
+	fillRow,
+	firstGroupEnd,
 	isCellEditable,
 	isChoiceColumn,
 	isPrintableKey,
@@ -153,6 +162,7 @@ const FILL_MIN_WIDTH = 220
 const TOTAL_WIDTH = 110
 const TRAILING_WIDTH = 44
 const SELECT_WIDTH = 32
+const ROW_FILL_WIDTH = 32
 
 const props = defineProps({
 	rows: { type: Array, default: () => [] },
@@ -171,6 +181,8 @@ const props = defineProps({
 	toolbar: { type: Array, default: () => ["fillRight", "fillDown", "paste", "clear"] },
 	removableRows: { type: Boolean, default: false },
 	fillShortcuts: { type: Boolean, default: true },
+	// Row-header button that copies the row's first column group across the row.
+	rowFill: { type: Boolean, default: false },
 	validationField: { type: String, default: "" },
 	addRow: { type: Function, default: null },
 	settingsDoctype: { type: String, default: "" },
@@ -208,6 +220,14 @@ const hasColumnTotals = computed(() => ["row", "both"].includes(props.totals))
 const totals_ = computed(() => columnTotals(props.modelValue, props.rows, gridColumns.value))
 const grandTotal = computed(() => Object.values(totals_.value).reduce((sum, value) => sum + value, 0))
 const hasAnyHeaderFill = computed(() => gridColumns.value.some(hasHeaderFill))
+// Consecutive columns sharing a `group` get one spanning header above their own headings.
+const columnGroups = computed(() => gridColumns.value.some((column) => column.group) ? gridColumns.value.reduce((groups, column) => {
+	const last = groups.at(-1)
+	if (column.group && last?.label === column.group) last.span += 1
+	else groups.push({ key: column.key, label: column.group || "", span: 1 })
+	return groups
+}, []) : null)
+const headerRowCount = computed(() => columnGroups.value ? 2 : 1)
 const schemaColumns = computed(() => props.columns.map((column) => ({
 	...column,
 	width: column.width || Math.max(columnMinWidth(column), labelWidth(column.label)),
@@ -217,9 +237,10 @@ const gridSettings = useGridColumns(schemaColumns, { parentDoctype: () => props.
 const gridColumns = gridSettings.visibleColumns
 const canAddRows = computed(() => !props.readonly && typeof props.addRow === "function")
 const isIndexHeader = computed(() => props.rowHeaderLabel === INDEX_HEADER)
-const rowHeaderWidth = computed(() => rowHeaderColumnWidth(props.rows, isIndexHeader.value))
+const hasRowFill = computed(() => props.rowFill && !props.readonly)
+const rowHeaderWidth = computed(() => rowHeaderColumnWidth(props.rows, isIndexHeader.value) + (hasRowFill.value ? ROW_FILL_WIDTH : 0))
 const isRemovable = computed(() => props.removableRows && !props.readonly)
-const hasTrailingColumn = gridSettings.canConfigure
+const hasTrailingColumn = computed(() => gridSettings.canConfigure.value && schemaColumns.value.some(isConfigurable))
 const selectableKeys = computed(() => isRemovable.value ? props.rows.filter((row) => row.removable !== false).map((row) => row.key) : [])
 const rowSelection = useRowSelection(selectableKeys)
 const scrollerWidth = useContainerWidth(scroller)
@@ -227,19 +248,19 @@ const reservedWidth = computed(() => (isRemovable.value ? SELECT_WIDTH : 0) + ro
 const layoutColumnWidths = computed(() => {
 	if (!gridSettings.canConfigure.value) return gridColumns.value.map(headerMinWidth)
 	const widths = layoutWidths(gridColumns.value, Math.max(scrollerWidth.value - 2, 0), reservedWidth.value)
-	return widths.map((width, index) => hasHeaderFill(gridColumns.value[index]) ? Math.max(width, FILL_MIN_WIDTH) : width)
+	return widths.map((width, index) => hasHeaderFill(gridColumns.value[index]) ? Math.max(width, fillMinWidth(gridColumns.value[index])) : width)
 })
 const columnResize = useColumnResize({
 	columns: gridColumns,
 	widths: layoutColumnWidths,
-	minimums: computed(() => gridColumns.value.map((column) => hasHeaderFill(column) ? FILL_MIN_WIDTH : minColumnWidth(column))),
+	minimums: computed(() => gridColumns.value.map((column) => hasHeaderFill(column) ? fillMinWidth(column) : minColumnWidth(column))),
 	save: gridSettings.save,
 	enabled: gridSettings.canConfigure,
 })
 const columnWidths = computed(() => columnResize.liveWidths.value || layoutColumnWidths.value)
 const tableStyle = computed(() => {
 	const width = reservedWidth.value + columnWidths.value.reduce((sum, columnWidth) => sum + columnWidth, 0)
-	return { width: gridSettings.canConfigure.value ? `${width}px` : `max(100%, ${width}px)`, "--entry-grid-select-width": isRemovable.value ? `${SELECT_WIDTH}px` : "0px" }
+	return { width: hasTrailingColumn.value ? `${width}px` : `max(100%, ${width}px)`, "--entry-grid-select-width": isRemovable.value ? `${SELECT_WIDTH}px` : "0px" }
 })
 
 watch(() => [props.rows.length, gridColumns.value.length], clampActive)
@@ -399,7 +420,8 @@ function commitLink(value) {
 }
 
 function hasHeaderFill(column) { return !props.readonly && Boolean(column.fill) }
-function headerMinWidth(column) { return hasHeaderFill(column) ? Math.max(columnMinWidth(column), FILL_MIN_WIDTH) : columnMinWidth(column) }
+function fillMinWidth(column) { return column.compact ? columnMinWidth(column) : FILL_MIN_WIDTH }
+function headerMinWidth(column) { return hasHeaderFill(column) ? Math.max(columnMinWidth(column), fillMinWidth(column)) : columnMinWidth(column) }
 function setFillEditor(key, element) {
 	if (element) fillEditors[key] = element
 	else delete fillEditors[key]
@@ -419,6 +441,16 @@ function applyFill(col) {
 	const result = fillColumn(props.modelValue, props.rows, gridColumns.value, col, value)
 	emitChanges(result.model, result.changes)
 	report.value = `Filled ${result.changes.length} rows`
+}
+function rowFillTitle(row) {
+	const sources = gridColumns.value.slice(0, firstGroupEnd(gridColumns.value) + 1).map((column) => column.label)
+	return `Copy ${sources.join(", ")} across ${row.label}`
+}
+function applyRowFill(row) {
+	if (!hasRowFill.value || props.rows[row]?.readonly) return
+	const result = fillRow(props.modelValue, props.rows, gridColumns.value, row)
+	emitChanges(result.model, result.changes)
+	report.value = result.changes.length ? `Filled ${result.changes.length} cells` : `Enter ${props.rows[row].label} values in the first columns to fill the row.`
 }
 function fillValue(column) {
 	const text = fillTexts.value[column.key] ?? ""
@@ -656,6 +688,16 @@ defineExpose({ focusCell })
 .entry-grid--header-fill .entry-grid__table thead th { color: var(--erp-text); font-size: var(--erp-font-size-label); letter-spacing: .02em; vertical-align: top; }
 .entry-grid__table thead th.entry-grid__fill-header { padding-block: 8px; }
 .entry-grid__heading { display: block; }
+.entry-grid__table thead th.entry-grid__group-header { height: auto; padding: 6px 8px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.entry-grid--grouped .entry-grid__group-row th:not(.entry-grid__group-header) { border-bottom-style: none; }
+.entry-grid--grouped .entry-grid__group-row + tr th:not(.entry-grid__column-header) { border-top-style: none; }
+.entry-grid__fill-header--compact.entry-grid__fill-header { padding-inline: 4px; }
+.entry-grid__fill-header--compact .entry-grid__heading { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.entry-grid__heading-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.entry-grid__compact-fill.p-button, .entry-grid__row-fill > .p-button { flex: none; width: 24px; height: 24px; padding: 0; }
+.entry-grid__fill-header--compact .entry-grid__fill > .entry-grid__fill-input { padding: 0 7px; }
+.entry-grid__row-fill { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.entry-grid__row-fill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .entry-grid__fill { display: flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--erp-text); font-size: var(--erp-font-size-table); font-weight: 400; text-align: left; text-transform: none; letter-spacing: normal; }
 .entry-grid__fill > .entry-grid__fill-input, .entry-grid__fill > .entry-grid__link { flex: 1 1 auto; }
 .entry-grid__fill-input:focus { outline: none; border-color: var(--erp-accent); box-shadow: var(--erp-focus-ring); }

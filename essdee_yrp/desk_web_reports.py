@@ -58,6 +58,7 @@ PURCHASE_AUDIT_COLUMNS = [
 	{"fieldname": "total_inward", "label": "Total Inward", "fieldtype": "Float"},
 	{"fieldname": "total_outward", "label": "Total Outward", "fieldtype": "Float"},
 	{"fieldname": "stock_balance", "label": "Stock Balance", "fieldtype": "Float"},
+	{"fieldname": "valuation_rate", "label": "Valuation Rate", "fieldtype": "Currency"},
 	{"fieldname": "suppliers", "label": "Suppliers", "fieldtype": "Data"},
 ]
 
@@ -95,8 +96,10 @@ def department_report_capabilities(department, allowed):
 		keys.append("purchase_order_itemwise")
 	if department in ("purchase", "fabric-store", "accessory-store", "accounts"):
 		keys.append("lot_consumption_report")
+	if department in ("purchase", "accounts"):
+		keys.append("purchase_audit_report")
 	if department == "accounts":
-		keys.extend(("purchase_audit_report", "fg_stock_with_lot"))
+		keys.append("fg_stock_with_lot")
 	reports = {
 		key: {"label": _(DESK_REPORTS[key][0]), "can_read": True, "can_report": True}
 		for key in keys if can_run_desk_report(DESK_REPORTS[key][1])
@@ -202,10 +205,10 @@ def get_reports():
 			dependency_doctypes="essdee_yrp.web_reports.purchase_order_dependency_doctypes",
 			link_sources={"supplier": "Supplier", "delivery_location": "Supplier"}),
 		_desk_entry("purchase-audit-report", "SD YRP Purchase Audit Report", {
-			"from_date": "Date", "to_date": "Date", "supplier": ("Link", "Supplier"),
+			"from_date": "Date", "to_date": "Date", "supplier": ("MultiSelectList", "Supplier"),
 			"warehouse": ("Link", "Warehouse"), "item": ("MultiSelectList", "Item"),
 			"item_variant": ("Link", "Item"), "item_group": ("MultiSelectList", "Item Group"),
-			"received_type": ("Link", "YRP Received Type"),
+			"received_type": ("Link", "YRP Received Type"), "summarized_view": "Check", "month_wise_report": "Check",
 		}, PURCHASE_AUDIT_COLUMNS),
 		# Desk runs it as a prepared report; it also reads the legacy SMS database.
 		_desk_entry("fg-stock-with-lot", "SD YRP FG Stock With Lot", {

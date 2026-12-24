@@ -5,7 +5,7 @@ import { Vue, findNodes, loadComponent, mountComponent } from "../../scripts/hel
 
 import { PLANNING_ROUTES, PLANNING_WORKSPACES, visiblePlanningWorkspaces, visibleProductionReports } from "../src/departments/planning/planningViews.js"
 import { planningReports } from "../src/departments/planning/reports/planningReportCatalog.js"
-import { bulkCloseOutcome } from "../src/departments/planning/reports/workOrderBulkClose.js"
+import { BULK_CLOSE_DONE_EVENT, bulkCloseJobOutcome, bulkCloseOutcome } from "../src/departments/planning/reports/workOrderBulkClose.js"
 import { differenceTone, supplierPendingHint } from "../src/departments/planning/reports/supplierPending.js"
 import { departments, getWorkspacePaths } from "../src/departments/registry.js"
 
@@ -43,6 +43,28 @@ test("bulk close outcome lists every failed Work Order for the result dialog", (
 	assert.equal(bulkCloseOutcome([], [{}, {}]).failedLabel, "2 Work Orders failed:")
 })
 
+test("bulk close job outcome formats background completion payload and WorkOrderBulkClose subscribes to realtime", () => {
+	assert.equal(BULK_CLOSE_DONE_EVENT, "work_order_bulk_close_done")
+	assert.deepEqual(
+		bulkCloseJobOutcome({
+			total: 3,
+			closed: ["WO-1", "WO-2"],
+			failed: [{ work_order: "WO-3", error: "Pending transfer" }],
+			summary: "Closed 2 of 3; 1 skipped.",
+		}),
+		{
+			closed: 2,
+			total: 3,
+			failed: [{ work_order: "WO-3", error: "Pending transfer" }],
+			summary: "Closed 2 of 3; 1 skipped.",
+			failedLabel: "Skipped Work Orders:",
+		},
+	)
+	const view = source("../src/departments/planning/reports/WorkOrderBulkClose.vue")
+	assert.match(view, /onRealtime\(BULK_CLOSE_DONE_EVENT/)
+	assert.match(view, /response\?\.queued/)
+})
+
 test("Supplier Pending needs a supplier and a process and colours differences", () => {
 	assert.equal(supplierPendingHint({ supplier: "", process: "Sewing" }), "Select a Supplier")
 	assert.equal(supplierPendingHint({ supplier: "S", process: "" }), "Select a Process")
@@ -68,6 +90,7 @@ test("Supplier Pending Report renders lot rows, totals and DD-MM-YYYY dates", as
 		"../../../composables/useReportQueryPrefill.js": { useReportQueryPrefill() {} },
 		"../../../api/planning.js": { getSupplierPendingReport: async (...args) => { calls.push(args); return payload } },
 		"../../../components/common/LinkField.vue": (props) => Vue.h("link", props),
+		"../../../components/reports/ReportDocumentLink.vue": (props) => Vue.h("report-link", props, String(props.label ?? props.name ?? "")),
 		"../../../components/reports/ReportShell.vue": (props, { slots, attrs }) => { shell = { props, attrs }; return Vue.h("shell", props, [slots.filters?.(), slots.default?.()]) },
 	})
 	const root = mountComponent(component, {})
@@ -81,7 +104,7 @@ test("Supplier Pending Report renders lot rows, totals and DD-MM-YYYY dates", as
 		await tick()
 		assert.deepEqual(calls, [["S-1", "Sewing"]])
 		const text = findNodes(root, () => true).map((node) => node.text).join("|")
-		for (const expected of ["Unit One", "Item: Shirt", "LOT-1", "Red", "04-01-2026", "03-02-2026", "Difference", "Total", "-8", "25"]) assert.ok(text.includes(expected), expected)
+		for (const expected of ["Unit One", "Item: ", "Shirt", "LOT-1", "Red", "04-01-2026", "03-02-2026", "Difference", "Total", "-8", "25"]) assert.ok(text.includes(expected), expected)
 		assert.ok(!text.includes("2026-01-04"), "dates show as DD-MM-YYYY")
 	} finally { root.__vue_app__.unmount() }
 })

@@ -20,6 +20,7 @@
 			:rows="displayed"
 			:today="today"
 			:can-edit="canEdit"
+			:can-edit-serial-no="canEditSerialNo"
 			:save-state="saveState"
 			:filters="layout.filters"
 			:sorts="layout.sorts"
@@ -46,7 +47,7 @@ import { columnValues, completedCount, filterCount, hideCompleted } from "./shee
 import { arrangeColumns, moveColumn, setFrozen, setVisible, setWidth } from "./sheetLayout.js"
 import SheetColumnsPanel from "./SheetColumnsPanel.vue"
 import SheetGrid from "./SheetGrid.vue"
-import { layoutFromLegacy, sheetLayoutKey } from "./sheetTabs.js"
+import { isCuttingRowCompleted, layoutFromLegacy, sheetLayoutKey } from "./sheetTabs.js"
 import { useColumnView } from "./useColumnView.js"
 import { useSheetLayout } from "./useSheetLayout.js"
 
@@ -57,6 +58,7 @@ const props = defineProps({
 	steps: { type: Array, required: true },
 	today: { type: String, required: true },
 	canEdit: Boolean,
+	canEditSerialNo: Boolean,
 	loading: Boolean,
 	saveState: { type: Object, default: () => ({}) },
 })
@@ -66,10 +68,10 @@ const { layout, isCustomized, update: updateLayout, reset } = useSheetLayout(she
 const columns = computed(() => getSheetColumns(props.steps, props.tab))
 const arranged = computed(() => arrangeColumns(columns.value, layout.value))
 const stages = ref([])
-const liveRows = computed(() => hideCompleted(props.rows, layout.value.showCompleted))
+const liveRows = computed(() => hideCompleted(props.rows, layout.value.showCompleted, isCuttingRowCompleted))
 const stageOptions = computed(() => columnValues({ key: "stage" }, liveRows.value).filter(Boolean).map((stage) => ({ label: stage, value: stage })))
 const baseRows = computed(() => (stages.value.length ? liveRows.value.filter((row) => stages.value.includes(row.stage)) : liveRows.value))
-const completedTotal = computed(() => completedCount(props.rows))
+const completedTotal = computed(() => completedCount(props.rows, isCuttingRowCompleted))
 const { displayed, refresh: refreshView } = useColumnView({
 	columns, rows: baseRows, filters: () => layout.value.filters, sorts: () => (layout.value.sorts.length ? layout.value.sorts : DEFAULT_SORTS), accessor: sheetAccessor,
 })

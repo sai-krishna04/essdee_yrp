@@ -771,7 +771,7 @@ class TestGoodsReceivedNoteCustomization(FrappeTestCase):
 				return_value=["lot", "received_type"],
 			),
 			patch(
-				"yrp.stock.save_stock_items.group_items_for_ui",
+				"essdee_yrp.secondary_uom.editor.group_items_for_ui",
 				return_value=["grouped"],
 			) as group_items,
 		):
@@ -1050,6 +1050,10 @@ class TestDefaultKnittingActualDia(unittest.TestCase):
 					"item_field": "item_variant", "qty_field": "quantity",
 					"value_fields": ["ref_docname", "received_type", "secondary_uom", "secondary_qty"],
 				}
+				attribute_details = {
+					"attributes": ["Colour"], "primary_attribute": "Dia",
+					"primary_attribute_values": ["14", "14.5", "19"],
+				}
 				with (
 					patch.object(frappe, "get_doc", side_effect=get_doc),
 					patch("essdee_yrp.overrides.goods_received_note._default_received_type", return_value="Accepted"),
@@ -1064,10 +1068,8 @@ class TestDefaultKnittingActualDia(unittest.TestCase):
 					patch("essdee_yrp.fabric_store.documents.goods_received_note._dimension_fieldnames", return_value=()),
 					patch("essdee_yrp.fabric_store.documents.goods_received_note._", side_effect=lambda text: text),
 					patch("yrp.yrp.doctype.yrp_item.yrp_item.get_parent_item", return_value="Greige"),
-					patch("yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_details", return_value={
-						"attributes": ["Colour"], "primary_attribute": "Dia",
-						"primary_attribute_values": ["14", "14.5", "19"],
-					}),
+					patch("yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_details", return_value=attribute_details),
+					patch("essdee_yrp.secondary_uom.editor.get_attribute_details", return_value=attribute_details),
 				):
 					matrix = document.get_item_details_for_ui()
 					browser_rows = ungroup_items_from_ui(matrix, "YRP Goods Received Note")
@@ -1203,7 +1205,8 @@ class TestItemDetailsGroupedOnce(unittest.TestCase):
 				"yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note.GoodsReceivedNote.get_item_details_for_ui",
 				return_value=["base"],
 			) as base,
-			patch("yrp.stock.save_stock_items.group_items_for_ui", return_value=["essdee"]) as group,
+			patch("essdee_yrp.secondary_uom.editor.group_items_for_ui", return_value=["essdee"]) as group,
+			patch(f"{self.MODULE}.add_saved_secondary_quantities", side_effect=lambda details, rows: details),
 			patch(f"{self.MODULE}.normalize_cutting_grn_row_indexes", side_effect=lambda rows: rows),
 			patch(f"{self.MODULE}.aggregate_packing_grn_rows_for_ui", side_effect=lambda rows: rows),
 			patch(f"{self.MODULE}._selected_draft_receivable_rows", return_value=[{"item_variant": "V-S"}]),
@@ -1227,3 +1230,122 @@ class TestItemDetailsGroupedOnce(unittest.TestCase):
 	def test_plain_receipt_keeps_the_base_grouping(self):
 		self.assertEqual(self.onload(), (["base"], 1, 0))
 		self.assertEqual(self.onload(docstatus=0, is_return=1, against_id="WO-1"), (["base"], 1, 0))
+
+
+class TestPurchaseOrderGRNUOM(FrappeTestCase):
+	def _make_item(self, stock_uom):
+		from yrp.stock.test_uom import _ensure_uom, _simple_item_variant
+
+		_ensure_uom(stock_uom)
+		return _simple_item_variant(stock_uom)
+
+	def _change_item_stock_uom(self, item_code, new_uom):
+		from yrp.stock.test_uom import _ensure_uom
+
+		_ensure_uom(new_uom)
+		frappe.db.set_value("Item", item_code, "stock_uom", new_uom, update_modified=False)
+		frappe.clear_document_cache("Item", item_code)
+
+	def test_po_grn_row_uses_linked_po_row_uom_when_item_master_changed(self):
+		from yrp.yrp.doctype.yrp_goods_received_note.test_purchase_order_grn import (
+			_purchase_order,
+			_purchase_order_grn,
+			_warehouse,
+		)
+
+		item = self._make_item("Pieces")
+		warehouse = _warehouse(f"_Test PO GRN UOM WH {frappe.generate_hash(length=6)}")
+		po = _purchase_order(qty=5, warehouse=warehouse, item_variant=item.name)
+		self.assertEqual(po.items[0].uom, "Pieces")
+
+		self._change_item_stock_uom(item.name, "Nos")
+
+		grn = _purchase_order_grn(po, qty=3)
+		self.assertEqual(grn.items[0].uom, "Pieces")
+		self.assertEqual(grn.items[0].stock_uom, "Pieces")
+		self.assertEqual(grn.items[0].conversion_factor, 1)
+		self.assertEqual(grn.items[0].stock_qty, 3)
+
+	def test_po_grn_row_inherits_po_conversion_factor_and_stock_qty(self):
+		from yrp.stock.test_uom import _ensure_uom
+		from yrp.yrp.doctype.yrp_goods_received_note.test_purchase_order_grn import (
+			_purchase_order,
+			_purchase_order_grn,
+			_warehouse,
+		)
+
+		_ensure_uom("Box")
+		item = self._make_item("Pieces")
+		warehouse = _warehouse(f"_Test PO GRN CF WH {frappe.generate_hash(length=6)}")
+		po = _purchase_order(qty=5, warehouse=warehouse, item_variant=item.name)
+		frappe.db.set_value(
+			"Purchase Order Item",
+			po.items[0].name,
+			{"uom": "Box", "stock_uom": "Pieces", "conversion_factor": 10},
+			update_modified=False,
+		)
+		po.reload()
+		self._change_item_stock_uom(item.name, "Nos")
+
+		grn = _purchase_order_grn(po, qty=3)
+		self.assertEqual(grn.items[0].uom, "Box")
+		self.assertEqual(grn.items[0].stock_uom, "Pieces")
+		self.assertEqual(grn.items[0].conversion_factor, 10)
+		self.assertEqual(grn.items[0].stock_qty, 30)
+
+	def test_unlinked_po_grn_row_keeps_item_master_uom(self):
+		from yrp.yrp.doctype.yrp_goods_received_note.test_purchase_order_grn import (
+			_address,
+			_purchase_order,
+			_warehouse,
+		)
+
+		item = self._make_item("Pieces")
+		warehouse = _warehouse(f"_Test PO GRN Unlinked WH {frappe.generate_hash(length=6)}")
+		po = _purchase_order(qty=5, warehouse=warehouse, item_variant=item.name)
+		self._change_item_stock_uom(item.name, "Nos")
+
+		grn = frappe.get_doc(
+			{
+				"doctype": "YRP Goods Received Note",
+				"against": "Purchase Order",
+				"against_id": po.name,
+				"supplier_document_no": "_TEST-SUP-DOC",
+				"to_warehouse": warehouse,
+				"supplier_address": _address(f"_Test Unlinked Sup Addr {frappe.generate_hash(length=6)}"),
+				"delivery_address": _address(f"_Test Unlinked Del Addr {frappe.generate_hash(length=6)}"),
+				"items": [
+					{
+						"item_variant": item.name,
+						"quantity": 2,
+						"uom": "Pieces",
+						"rate": 25,
+					}
+				],
+			}
+		)
+		grn.set_item_defaults()
+		self.assertEqual(grn.items[0].uom, "Nos")
+		self.assertEqual(grn.items[0].stock_uom, "Nos")
+		self.assertEqual(grn.items[0].conversion_factor, 1)
+
+	def test_non_po_grn_keeps_item_master_uom(self):
+		item = self._make_item("Nos")
+		grn = frappe.get_doc(
+			{
+				"doctype": "YRP Goods Received Note",
+				"against": "YRP Work Order",
+				"items": [
+					{
+						"item_variant": item.name,
+						"quantity": 2,
+						"uom": "Pieces",
+						"rate": 10,
+					}
+				],
+			}
+		)
+		grn.set_item_defaults()
+		self.assertEqual(grn.items[0].uom, "Nos")
+		self.assertEqual(grn.items[0].stock_uom, "Nos")
+		self.assertEqual(grn.items[0].conversion_factor, 1)

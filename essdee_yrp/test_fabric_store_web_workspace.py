@@ -958,7 +958,7 @@ class TestFabricStoreWebWorkspace(TestCase):
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_cancelled_item"),
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_disabled"),
 			patch(
-				"yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_details",
+				"essdee_yrp.secondary_uom.item.get_attribute_details",
 				return_value={
 					"item": "PLAIN-ITEM",
 					"attributes": [],
@@ -991,7 +991,7 @@ class TestFabricStoreWebWorkspace(TestCase):
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_cancelled_item"),
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_disabled"),
 			patch(
-				"yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_details",
+				"essdee_yrp.secondary_uom.item.get_attribute_details",
 				return_value={"item": "NON-STOCK-ITEM", "attributes": []},
 			),
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_values", return_value={}),
@@ -1012,7 +1012,7 @@ class TestFabricStoreWebWorkspace(TestCase):
 			patch("essdee_yrp.cutting.web_workspace.frappe.get_doc", return_value=variant),
 			patch("essdee_yrp.cutting.web_workspace._", side_effect=lambda text: text),
 			patch("essdee_yrp.cutting.web_workspace.frappe.throw", side_effect=frappe.ValidationError) as throw,
-			patch("yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_details", return_value={"item": "TEMPLATE"}) as attributes,
+			patch("essdee_yrp.secondary_uom.item.get_attribute_details", return_value={"item": "TEMPLATE"}) as attributes,
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.get_attribute_values", return_value={}),
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_is_stock_item"),
 			patch("yrp.yrp.doctype.yrp_item.yrp_item.validate_cancelled_item"),
@@ -1236,7 +1236,7 @@ class TestFabricStoreWebWorkspace(TestCase):
 	)
 	def test_context_free_stock_save_uses_operation_fields_and_controller_lifecycle(self, _ungroup, get_payload):
 		cases = {
-			"stock_entry": ({"purpose": "Send to Warehouse", "from_warehouse": "A", "to_warehouse": "B"}, {"purpose": "Send to Warehouse", "from_warehouse": "A", "to_warehouse": "B"}),
+			"stock_entry": ({"purpose": "Send to Warehouse", "from_warehouse": "A", "to_warehouse": "B", "sd_yrp_excess_from_purchase_order": 1}, {"purpose": "Send to Warehouse", "from_warehouse": "A", "to_warehouse": "B", "sd_yrp_excess_from_purchase_order": 1}),
 			"stock_reconciliation": ({"purpose": "Stock Reconciliation", "default_warehouse": "A", "default_supplier": "SUP-1"}, {"purpose": "Stock Reconciliation", "default_warehouse": "A", "default_supplier": "SUP-1"}),
 			"stock_update": ({"update_type": "Add", "warehouse": "A", "supplier": "SUP-1"}, {"update_type": "Add", "warehouse": "A", "supplier": "SUP-1"}),
 			"lot_transfer": ({}, {}),
@@ -1267,6 +1267,16 @@ class TestFabricStoreWebWorkspace(TestCase):
 				doc.submit.assert_called_once_with()
 				self.assertEqual(payload["record"]["name"], "STOCK-1")
 				get_payload.assert_called_with(STOCK_OPERATION_DOCTYPES[operation], "STOCK-1")
+
+	def test_stock_entry_excess_from_purchase_order_is_an_optional_unticked_check(self):
+		meta = frappe.get_meta("YRP Stock Entry")
+		field = meta.get_field("sd_yrp_excess_from_purchase_order")
+		self.assertEqual((field.fieldtype, field.label, field.default), ("Check", "Excess from Purchase Order", "0"))
+		self.assertFalse(field.reqd)
+		self.assertFalse(field.read_only)
+		self.assertFalse(field.depends_on)
+		self.assertEqual(frappe.new_doc("YRP Stock Entry").sd_yrp_excess_from_purchase_order, 0)
+		self.assertIn("sd_yrp_excess_from_purchase_order", workspace.STOCK_OPERATION_FIELDS["stock_entry"])
 
 	@patch("essdee_yrp.fabric_store.web_workspace.get_document", return_value={"record": {"name": "SRC-1"}})
 	@patch("essdee_yrp.fabric_store.web_workspace.ungroup_items_from_ui")

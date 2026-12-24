@@ -19,12 +19,6 @@ from frappe import _
 from frappe.utils import cint, flt
 from yrp.party_addresses import get_party_address
 from yrp.stock.api import get_stock_dimensions_for_ui
-from yrp.stock.save_stock_items import (
-	group_correction_items_for_ui,
-	group_items_for_ui,
-	ungroup_correction_items_from_ui,
-	ungroup_items_from_ui,
-)
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	get_purchase_order_defaults,
 	get_purchase_order_lot_fieldname,
@@ -68,6 +62,7 @@ from essdee_yrp.loose_piece_grn import (
 	make_grn_completion,
 	unpack_loose_piece_groups,
 )
+from essdee_yrp.manual_entry_grn import get_manual_consumption_context, set_entered_quantities
 from essdee_yrp.overrides.goods_received_note import (
 	_lock_versioned_cloth_lot,
 	get_empty_draft_rows,
@@ -78,6 +73,13 @@ from essdee_yrp.overrides.goods_received_note import (
 from essdee_yrp.overrides.inspection_entry import (
 	get_initial_payload as get_inspection_initial_payload,
 )
+from essdee_yrp.secondary_uom.editor import (
+	group_correction_items_for_ui,
+	group_items_for_ui,
+	ungroup_correction_items_from_ui,
+	ungroup_items_from_ui,
+)
+from essdee_yrp.secondary_uom.rule import clean_secondary_quantities
 
 GOODS_RECEIVED_NOTE_FIELDS = (
 	"naming_series",
@@ -599,6 +601,7 @@ def get_goods_received_note_workspace(name: str | None = None, source=None) -> d
 			"actual_dia": _actual_dia_context(doc),
 			"is_dia_locked": _is_dia_locked(doc),
 			"special_source": _special_source_context(doc),
+			"manual_consumption": get_manual_consumption_context(doc),
 			"inspection": inspection,
 			"related": related,
 			# Compatibility keys used by the common popup shell.
@@ -782,6 +785,7 @@ def _new_workspace(doc, defaults: Mapping, can_submit: bool) -> dict:
 		"actual_dia": _actual_dia_context(doc),
 		"is_dia_locked": _is_dia_locked(doc),
 		"special_source": _special_source_context(doc),
+		"manual_consumption": get_manual_consumption_context(doc),
 		"inspection": {"initial_payload": [], "entries": [], "reason": "", "can_create": False},
 		"related": {},
 		"item_groups": item_matrix,
@@ -925,6 +929,8 @@ def _copy_operator_values(source: Mapping, browser: Mapping) -> dict:
 		row["comments"] = browser.get("comments") or ""
 	if "secondary_qty" in browser:
 		row["secondary_qty"] = _number(browser.get("secondary_qty"), _("Secondary quantity"))
+	if browser.get("secondary_quantities"):
+		row["secondary_quantities"] = clean_secondary_quantities(browser["secondary_quantities"])
 	if "freight_amount" in browser:
 		row["freight_amount"] = _number(browser.get("freight_amount"), _("Freight amount"))
 	return row
@@ -1329,6 +1335,8 @@ def save_goods_received_note(
 	):
 		normalized_fg = normalize_and_validate_fg_stock_payload(values.get(FG_STOCK_PAYLOAD_FIELD))
 		doc.set(FG_STOCK_PAYLOAD_FIELD, serialize_fg_stock_payload(normalized_fg))
+	if not submitted_update and "manual_consumption" in values:
+		set_entered_quantities(doc, _as_list(values["manual_consumption"]))
 	from essdee_yrp.fabric_grn import validate_actual_dia_rows
 
 	validate_actual_dia_rows(doc)

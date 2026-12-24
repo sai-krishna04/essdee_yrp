@@ -3,12 +3,12 @@ import { arrangeColumns } from "../sheet/sheetLayout.js"
 
 export const FINISHING_LAYOUT_KEY = "WebFinishingAllocation"
 
-/** Finishing Allocation columns in the "Winter Finishing plan" sheet order; `editable` cells save inline. */
+/** Finishing Allocation columns in the "Winter Finishing plan" sheet order, # locked like the T&A sheet Serial No; `editable` cells save inline. */
 export const ALLOCATION_COLUMNS = [
 	{ key: "handle", label: "", width: 30 },
-	{ key: "idx", label: "#", width: 44, numeric: true },
-	{ key: "style", label: "Style", width: 140 },
+	{ key: "idx", label: "#", width: 44, numeric: true, locked: true },
 	{ key: "lot", label: "Lot No", width: 230 },
+	{ key: "style", label: "Style", width: 140 },
 	{ key: "mrp_status", label: "MRP", width: 110 },
 	{ key: "accessory_details", label: "Acc details", width: 110, editable: true, type: "text" },
 	{ key: "work_order", label: "Work Order", width: 130 },
@@ -33,10 +33,20 @@ export function arrangedAllocationColumns(layout) {
 	return [{ ...ALLOCATION_COLUMNS[0], frozen: arranged.some((column) => column.frozen), lastFrozen: false }, ...arranged]
 }
 
-/** Hidden behind Show completed: Done (dispatched) or its T&A's last action is done. */
-export const isFinishingCompleted = (row) => Boolean(row.is_done || row.is_completed)
+/** Hidden behind Show completed: anything not pending (not fully dispatched) on the T&A Machine or Manual tab. */
+export const isFinishingCompleted = (row) => !row.is_pending
 
-/** The row whose Start is typed (the unit's first start date): the first open row. */
+/** Machine + Manual pending T&As, the Finishing Allocation tab badge. */
+export const pendingTotal = (counts) => Object.values(counts || {}).reduce((sum, count) => sum + count, 0)
+
+/** "Machine 32 · Manual 16 · Total 48" from the T&A tab counts. */
+export function pendingCountsText(counts) {
+	if (!counts) return ""
+	const parts = Object.entries(counts).map(([tab, count]) => `${tab} ${count}`)
+	return [...parts, `Total ${pendingTotal(counts)}`].join(" · ")
+}
+
+/** The row whose typed Start is the unit's first start date: the first open row. Every other row, Done rows included, keeps a typed Start as its own. */
 export const startDateRow = (rows) => rows.find((row) => !row.is_done) || null
 
 /** Sort and filter accessor of sheetFilters.js for the allocation columns. */
@@ -47,8 +57,6 @@ export const finishingAccessor = {
 }
 
 const MRP_TONES = { Updated: "success", "Not updated": "danger" }
-
-export const visibleRows = (rows, showDone) => (showDone ? rows : rows.filter((row) => !row.is_done))
 
 /** The full row list with `dragName` placed before `targetName` (or last when null). */
 export function moveRow(rows, dragName, targetName) {
@@ -63,13 +71,19 @@ export function moveRow(rows, dragName, targetName) {
 export function rowPayload(rows) {
 	return rows.map((row) => ({
 		name: row.name,
-		lot: row.lot,
+		lot: row.lot || null,
+		production_order: row.production_order || null,
 		quantity: Number(row.quantity) || null,
 		target: Number(row.target) || 0,
 		accessory_details: row.accessory_details || "",
 		remarks: row.remarks || "",
+		is_start_auto: row.is_start_auto === false ? 0 : 1,
+		start_date: row.is_start_auto === false ? row.start_date || null : null,
 	}))
 }
+
+/** The row's Lot, else its Production Order. */
+export const rowName = (row) => row.lot || row.production_order
 
 /** A row of a split Lot: it has a Split Qty or is the Lot's balance row. */
 export const isSplitRow = (row) => Boolean(Number(row.quantity) || row.is_balance)
@@ -84,14 +98,14 @@ export function clearedSplitRow(saved, rows) {
 export const mergeBackCard = (row) => ({
 	title: "Merge back",
 	lines: [
-		{ label: "Lot", value: row.lot },
+		{ label: row.lot ? "Lot" : "Production Order", value: rowName(row) },
 		{ label: "Result", value: "One row here with the full Lot qty" },
 		{ label: "Removes", value: "The Lot's other rows, in every unit" },
 	],
 })
 
 export function unitTotals(rows) {
-	const open = rows.filter((row) => !row.is_done)
+	const open = rows.filter((row) => row.is_pending)
 	const lastEnd = open.reduce((latest, row) => (row.end_date && row.end_date > latest ? row.end_date : latest), "")
 	return {
 		open: open.length,
@@ -140,9 +154,11 @@ export const formatQty = (value) => (Number(value) || 0).toLocaleString("en-IN")
 export function rowCard(row) {
 	const slip = row.slip ? ` (${slipText(row.slip)} working day${Math.abs(row.slip) === 1 ? "" : "s"})` : ""
 	const frozen = row.frozen_dispatch_date ? `${formatDisplayDate(row.frozen_dispatch_date)}${slip}` : "Not frozen"
+	const showLotTotal = row.lot_qty != null && (isSplitRow(row) || Number(row.lot_qty) !== Number(row.planned_qty))
 	const lines = [
 		{ label: "Style", value: row.style || "—" },
 		{ label: "Quantity", value: `${formatQty(row.planned_qty)} · ${row.is_cutting_completed ? "Cutting qty (cutting completed)" : "Lot qty"}${row.split_excess ? " · split rows exceed the Lot's qty" : ""}` },
+		...(showLotTotal ? [{ label: "Lot total", value: formatQty(row.lot_qty) }] : []),
 		{ label: "Duration", value: `${formatDuration(row.duration)} days` },
 		{ label: "Start", value: formatDisplayDate(row.start_date) },
 		{ label: "End", value: formatDisplayDate(row.end_date) },
@@ -152,5 +168,5 @@ export function rowCard(row) {
 		{ label: "Finishing Plan", value: row.finishing_plan ? `${row.finishing_plan} · ${row.fp_status}` : "—" },
 		{ label: "T&A next action", value: row.next_action || "—" },
 	]
-	return { title: row.lot, lines }
+	return { title: rowName(row), lines }
 }

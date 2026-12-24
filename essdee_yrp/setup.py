@@ -18,6 +18,7 @@ from yrp.attribute_links import value as _attribute_value
 from essdee_yrp.mrp_role_permissions import ensure_mrp_role_permissions
 from essdee_yrp.patches.restore_web_read_indexes import execute as ensure_web_read_indexes
 from essdee_yrp.report_permissions import ensure_report_permissions
+from essdee_yrp.secondary_uom.dimensions import create_secondary_dimension_fields
 from essdee_yrp.web_build import build_web_spa
 
 # Roles referenced by the migrated MRP DocType permissions or MRP role grants but
@@ -29,10 +30,13 @@ MRP_SCHEMA_ROLES = (
 	"CAD User",
 	"Cutting User",
 	"Fabric User",
+	"Factory Manager",
 	"Finishing User",
 	"Folding Lot Manager",
 	"HR Manager",
 	"HR User",
+	"IE Manager",
+	"IE User",
 	"Merch Manager",
 	"Simple Cutting User",
 	"Store Manager",
@@ -96,6 +100,7 @@ def after_install():
 	ensure_yrp_valuation_contract()
 	ensure_required_stock_dimensions()
 	ensure_essdee_stock_dimensions()
+	create_secondary_dimension_fields()
 	ensure_stock_transaction_indexes()
 	ensure_finishing_plan_dispatch_naming_series()
 	ensure_default_address_template()
@@ -119,6 +124,9 @@ def after_install():
 	from essdee_yrp.purchase_order_approval import ensure_purchase_order_approval_route
 
 	ensure_purchase_order_approval_route()
+	from essdee_yrp.ie.npt_seed import ensure_default_npt_issues
+
+	ensure_default_npt_issues()
 	# Schema synchronization above can remove non-metadata single-column indexes.
 	ensure_web_read_indexes()
 
@@ -133,6 +141,7 @@ def after_migrate():
 	ensure_yrp_valuation_contract()
 	ensure_required_stock_dimensions()
 	ensure_essdee_stock_dimensions()
+	create_secondary_dimension_fields()
 	ensure_stock_transaction_indexes()
 	ensure_finishing_plan_dispatch_naming_series()
 	ensure_default_address_template()
@@ -145,6 +154,9 @@ def after_migrate():
 	ensure_sd_yrp_consumer_config()
 	ensure_yrp_production_order_settings()
 	ensure_lot_packing_boundary()
+	from essdee_yrp.ie.npt_seed import ensure_default_npt_issues
+
+	ensure_default_npt_issues()
 	from essdee_yrp.purchase_invoice import (
 		backfill_legacy_commercial_items,
 		backfill_unprojected_work_order_drafts,
@@ -155,6 +167,9 @@ def after_migrate():
 	from essdee_yrp.purchase_order_approval import ensure_purchase_order_approval_route
 
 	ensure_purchase_order_approval_route()
+	from essdee_yrp.ie.npt_seed import ensure_default_npt_issues
+
+	ensure_default_npt_issues()
 	# Schema synchronization above can remove non-metadata single-column indexes.
 	ensure_web_read_indexes()
 	build_web_spa()

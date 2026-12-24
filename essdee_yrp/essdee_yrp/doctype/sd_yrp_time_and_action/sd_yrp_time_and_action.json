@@ -24,6 +24,7 @@
   "end_date",
   "status",
   "revised",
+  "removed_from_finishing_allocation",
   "cutting_allocation_section",
   "cutting_type",
   "cutting_priority",
@@ -193,6 +194,14 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "fieldname": "removed_from_finishing_allocation",
+   "fieldtype": "Check",
+   "label": "Removed from Finishing Allocation",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
    "fieldname": "revision_history_tab",
    "fieldtype": "Tab Break",
    "label": "Revision History"
@@ -232,7 +241,7 @@
   {
    "fieldname": "cutting_priority",
    "fieldtype": "Float",
-   "label": "Cutting Priority"
+   "label": "Serial No"
   },
   {
    "fieldname": "cutting_target",
@@ -244,7 +253,7 @@
    "fieldname": "fixed_cutting_start_date",
    "fieldtype": "Date",
    "label": "Fixed Cutting Start Date",
-   "description": "Blank starts the next working day after the previous priority's cutting end."
+   "description": "Blank starts the next working day after the previous Serial No's cutting end."
   },
   {
    "fieldname": "column_break_cutting",
@@ -282,7 +291,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-01 21:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Essdee YRP",
  "name": "SD YRP Time and Action",

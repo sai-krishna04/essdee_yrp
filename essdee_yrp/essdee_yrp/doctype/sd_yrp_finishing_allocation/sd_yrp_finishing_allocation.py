@@ -7,7 +7,7 @@ from essdee_yrp.finishing_allocation.allocation import apply_schedule, validate_
 
 
 class SDYRPFinishingAllocation(Document):
-	"""One finishing unit's ordered lots; row order is the priority and every date is computed on save."""
+	"""One finishing unit's ordered lots; row order is the priority and every date is computed on save; End and Rev Dispatch come from the T&A."""
 
 	def validate(self):
 		validate_rows(self)

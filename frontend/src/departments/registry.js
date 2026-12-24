@@ -51,6 +51,14 @@ export const departments = [
 		component: landing("sewing", () => import("./Sewing.vue")),
 	},
 	{
+		key: "ie",
+		label: "IE",
+		shortLabel: "IE",
+		path: "/ie",
+		sections: { ob: "ob", line_allocation: "line-allocation", hourly: "hourly", npt: "npt", reports: "reports" },
+		component: landing("ie", () => import("./IE.vue")),
+	},
+	{
 		key: "finishing",
 		label: "Finishing",
 		shortLabel: "FN",
@@ -81,7 +89,7 @@ export const departments = [
 		label: "Purchase",
 		shortLabel: "PU",
 		path: "/purchase",
-		sections: { lots: "lots", production_orders: "production-orders", items: "items", item_prices: "item-prices", bill_tracking: "bill-tracking", po_material_requests: "po-material-requests", fabric_bills: "fabric-bills", goods_received_notes: "goods-received-notes", purchase_orders: "purchase-orders", stock_transfers: "stock-transfers", item_conversions: "item-conversions", box_stickers: "box-sticker-prints", excel_stickers: "excel-sticker-prints", reports: "reports" },
+		sections: { lots: "lots", production_orders: "production-orders", items: "items", item_prices: "item-prices", bill_tracking: ["bill-tracking", "purchase-invoices"], purchase_invoices: "purchase-invoices", po_material_requests: "po-material-requests", fabric_bills: "fabric-bills", goods_received_notes: "goods-received-notes", purchase_orders: "purchase-orders", stock_transfers: "stock-transfers", item_conversions: "item-conversions", box_stickers: "box-sticker-prints", excel_stickers: "excel-sticker-prints", reports: "reports" },
 		component: landing("purchase", () => import("./Purchase.vue")),
 	},
 	{
@@ -90,7 +98,7 @@ export const departments = [
 		shortLabel: "MP",
 		path: "/merch-purchase",
 		combines: ["merch", "purchase"],
-		sections: { lots: "lots", po_material_requests: "po-material-requests", reports: "reports" },
+		sections: { lots: "lots", po_material_requests: "po-material-requests", item_attribute_values: "item-attribute-values", reports: "reports" },
 		component: landing("merch-purchase", () => import("./MerchPurchase.vue")),
 	},
 	{
@@ -116,7 +124,7 @@ export const departments = [
 		label: "Planning",
 		shortLabel: "PL",
 		path: "/planning",
-		sections: { dashboard: "dashboard", cutting_plans: "cutting-plans", sewing_plans: "sewing-plans", finishing_plans: "finishing-plans", lots: "lots", item_production_details: "item-production-details", process_costs: "process-costs", time_and_action_update: "time-and-action-update", time_and_action_sheet: "time-and-action", action_masters: "action-masters", action_master_templates: "action-master-templates", production_orders: "production-orders", work_orders: "work-orders", bulk_close: "bulk-close", delivery_challans: "delivery-challans", goods_received_notes: "goods-received-notes", dispatches: "dispatches", stock_transfers: "stock-transfers", rework_details: "rework-details", purchase_orders: "purchase-orders", box_stickers: "box-sticker-prints", reports: "reports" },
+		sections: { dashboard: "dashboard", cutting_plans: "cutting-plans", sewing_plans: "sewing-plans", finishing_plans: "finishing-plans", lots: "lots", item_production_details: "item-production-details", process_costs: "process-costs", time_and_action_update: "time-and-action-update", time_and_action_sheet: "time-and-action", action_masters: "action-masters", action_master_templates: "action-master-templates", production_orders: "production-orders", work_orders: "work-orders", bulk_close: "bulk-close", delivery_challans: "delivery-challans", goods_received_notes: "goods-received-notes", dispatches: "dispatches", stock_transfers: "stock-transfers", rework_details: "rework-details", purchase_orders: "purchase-orders", box_stickers: "box-sticker-prints", product_seasons: "product-seasons", reports: "reports" },
 		component: landing("planning", () => import("./Planning.vue")),
 	},
 	{
@@ -142,7 +150,7 @@ export const departments = [
 		label: "HR",
 		shortLabel: "HR",
 		path: "/hr",
-		sections: { bill_tracking: "bill-tracking", reports: "reports" },
+		sections: { bill_tracking: "bill-tracking", payroll_process: "payroll-process", reports: "reports" },
 		component: landing("hr", () => import("./HR.vue")),
 	},
 ]

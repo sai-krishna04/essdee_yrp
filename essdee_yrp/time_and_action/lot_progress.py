@@ -9,23 +9,21 @@ from essdee_yrp.dynamic_packing import LEGACY_BATCH_TRACKING_VERSION
 from essdee_yrp.finishing.status import get_set_item_parts_count
 from essdee_yrp.planning.dashboard import ladder
 from essdee_yrp.planning.dashboard.lot_metrics import LotMetrics
+from essdee_yrp.time_and_action.auto_date import get_process_names
 
 WAITING_FOR_IRONING = "Waiting for Ironing"
+WAITING_FOR_SEWING = "Waiting for Sewing"
 WAITING_FOR_CUTTING = "Waiting for Cutting"
-IRONING_ACTION = "ironning and packing"
-CUTTING_ACTION = "cutting"
+EMBELLISHMENT_ACTION = "emblishment"
+IN_EMBELLISHMENT = "In embellishment"
+IN_CUTTING = "In cutting"
+IN_SEWING = "In sewing"
+IRONING_ONWARD_STAGES = ("In ironing", "Ready for dispatch")
+FINAL_STAGES = ("Dispatched", "Completed")
 
 
 def normalize_action(action: str) -> str:
 	return " ".join(action.split()).lower()
-
-
-def is_pending_from(steps: dict, action_key: str) -> bool:
-	"""The T&A has `action_key` and neither it nor any later action has an actual date."""
-	keys = [normalize_action(action) for action in steps]
-	if action_key not in keys:
-		return False
-	return not any(step.get("actual") for step in list(steps.values())[keys.index(action_key) :])
 
 
 class LotProgress:
@@ -35,13 +33,65 @@ class LotProgress:
 		self.lots = list(dict.fromkeys(lots))
 		self.metrics = LotMetrics([{"name": lot} for lot in self.lots])
 
-	def get_status(self, lot: str, steps: dict, stage: str) -> str:
-		"""`stage` from the actual dates, unless a quantity status applies before its action is dated."""
-		if self.is_waiting_for_ironing(lot) and is_pending_from(steps, IRONING_ACTION):
-			return WAITING_FOR_IRONING
-		if self.is_waiting_for_cutting(lot) and is_pending_from(steps, CUTTING_ACTION):
+	def get_status(self, lot: str, stage: str) -> str:
+		"""`stage` from the actual dates, moved to the stage production reached; Waiting for Cutting while cutting is the first undated action, a Cutting Work Order exists and no LaySheet or Marker."""
+		if stage in FINAL_STAGES:
+			return stage
+		reached = self.get_reached_stage(lot, stage)
+		if reached == stage == IN_CUTTING and self.is_waiting_for_cutting(lot):
 			return WAITING_FOR_CUTTING
-		return stage
+		return reached
+
+	def get_reached_stage(self, lot: str, stage: str) -> str:
+		"""A DC to a packing Work Order or a dispatch is ironing onward, ≥ 90% sewn without one Waiting for Ironing, pieces sent to sewing In sewing, else dates at sewing Waiting for Sewing; dated ironing onward needs a sewing Work Order; without one an embellishment Work Order is In embellishment."""
+		if lot in self.finishing_delivered_lots or self.dispatched_pieces.get(lot):
+			return stage if stage in IRONING_ONWARD_STAGES else "In ironing"
+		if self.is_waiting_for_ironing(lot):
+			return WAITING_FOR_IRONING
+		if self.has_sewing_started(lot):
+			return IN_SEWING
+		if stage == IN_SEWING:
+			return WAITING_FOR_SEWING
+		if self.has_sewing_work_order(lot):
+			return IN_SEWING if stage in IRONING_ONWARD_STAGES else stage
+		if self.has_embellishment_work_order(lot):
+			return IN_EMBELLISHMENT
+		return IN_CUTTING if stage in IRONING_ONWARD_STAGES else stage
+
+	def get_sewing_orders(self, lot: str) -> list:
+		return [
+			order
+			for order in self.metrics.get_production_orders(lot)
+			if order["process_name"] in self.metrics.sewing
+		]
+
+	def has_sewing_work_order(self, lot: str) -> bool:
+		return bool(self.get_sewing_orders(lot))
+
+	def has_embellishment_work_order(self, lot: str) -> bool:
+		return any(
+			order["process_name"] in self.embellishment_processes
+			for order in self.metrics.get_production_orders(lot)
+		)
+
+	@cached_property
+	def embellishment_processes(self) -> set[str]:
+		"""Processes (with group sub-processes) of the SD YRP Actions behind the T&A EMBLISHMENT stage."""
+		actions = frappe.get_all("SD YRP Action", fields=["name", "process_name"])
+		return {
+			name
+			for action in actions
+			if normalize_action(action.name) == EMBELLISHMENT_ACTION
+			for name in get_process_names(action.process_name)
+		}
+
+	def has_sewing_started(self, lot: str) -> bool:
+		"""Pieces delivered to or received from a sewing Work Order."""
+		return any(
+			self.metrics.get_order_total(order, key)
+			for order in self.get_sewing_orders(lot)
+			for key in ("delivered", "received")
+		)
 
 	def is_waiting_for_ironing(self, lot: str) -> bool:
 		"""Sewing Work Orders received ≥ 90% of the cut (else planned) pieces and no DC against a packing Work Order yet."""
@@ -49,17 +99,18 @@ class LotProgress:
 		basis = ladder.get_basis(planned, cut)
 		if not basis or lot in self.finishing_delivered_lots:
 			return False
-		sewing = [
-			order
-			for order in self.metrics.get_production_orders(lot)
-			if order["process_name"] in self.metrics.sewing
-		]
-		received = sum(self.metrics.get_order_total(order, "received") for order in sewing)
+		received = sum(
+			self.metrics.get_order_total(order, "received") for order in self.get_sewing_orders(lot)
+		)
 		return received / basis >= ladder.SEWN_SHARE
 
 	def is_waiting_for_cutting(self, lot: str) -> bool:
-		"""A Work Order exists, but no live Cutting LaySheet or Cutting Marker on the Lot's Cutting Plans."""
-		return bool(self.metrics.get_production_orders(lot)) and lot not in self.laid_lots
+		"""A Cutting Work Order exists, but no live Cutting LaySheet or Cutting Marker on the Lot's Cutting Plans."""
+		has_cutting_order = any(
+			order["process_name"] == ladder.CUTTING_PROCESS
+			for order in self.metrics.get_production_orders(lot)
+		)
+		return has_cutting_order and lot not in self.laid_lots
 
 	@cached_property
 	def finishing_delivered_lots(self) -> set[str]:

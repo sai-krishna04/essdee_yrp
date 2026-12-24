@@ -29,7 +29,7 @@ BOX_LABELS = {"qty": "Qty", "ratio": "Ratio", "mrp": "MRP"}
 
 
 def is_order_locked(doc):
-	return bool(doc.has_time_and_action or doc.get("is_transferred"))
+	return bool(doc.get("is_transferred"))
 
 
 def get_cloth_block(doc):
@@ -60,9 +60,7 @@ def get_command_blocks(doc):
 		"recalculate_cloth_program": get_cloth_block(doc)
 		or ("" if doc.get("lot_fabric_details") else _("No Fabric Details exist.")),
 		"calculate_bom": get_bom_block(doc),
-		"calculate_order_items": _("Time & Action exists.")
-		if doc.has_time_and_action
-		else get_cloth_block(doc),
+		"calculate_order_items": get_cloth_block(doc),
 		"change_ppo": _("Already linked to {0}").format(doc.production_order) if doc.production_order else "",
 		"update_bom_additional_items": "" if doc.docstatus == 0 else _("The Lot must be in Draft."),
 	}
@@ -227,7 +225,7 @@ def reject_locked_boxes(doc, values):
 		box_values([stored] if stored else [])
 	):
 		frappe.throw(
-			_("Locked: Time & Action exists or the Lot was transferred. Box quantities cannot be changed.")
+			_("Locked: the Lot was transferred. Box quantities cannot be changed.")
 		)
 
 

@@ -3,7 +3,12 @@
 import frappe
 from frappe import _
 
-from essdee_yrp.cutting_allocation.allocation import CUTTING_FIELDS, get_pending_qty, get_queue_starts
+from essdee_yrp.cutting_allocation.allocation import (
+	CUTTING_FIELDS,
+	get_pending_qty,
+	get_queue_starts,
+	is_allocation_edit_user,
+)
 from essdee_yrp.time_and_action.create import LOT, PRODUCTION_ORDER, TIME_AND_ACTION
 from essdee_yrp.time_and_action.lot_progress import LotProgress
 from essdee_yrp.time_and_action.work_order_dates import get_lot_cut_quantities
@@ -33,6 +38,8 @@ ROW_FIELDS = (
 	*CUTTING_FIELDS,
 )
 STEP_FIELDS = ("lead_time", "planned", "rescheduled", "actual", "diff", "reason")
+SHEET_TABS = ("Machine", "Manual")
+OPEN_STATUS = "In Progress"
 STAGE_LABELS = {
 	"fabric receiving": "Fabric not received",
 	"fabric receipt including collar": "Fabric not received",
@@ -73,6 +80,7 @@ def get_time_and_action_sheet(
 	return {
 		**payload,
 		"can_edit_cutting": bool(frappe.has_permission(TIME_AND_ACTION, "write")),
+		"can_edit_allocation": is_allocation_edit_user(),
 	}
 
 
@@ -82,7 +90,7 @@ def add_lot_progress(row: dict, progress: LotProgress, cut_quantities: dict) -> 
 	row["cutting_qty"] = cut_quantities.get(lot, 0)
 	row["finishing_grn_qty"] = progress.packed_pieces.get(lot, 0)
 	row["dispatched_qty"] = progress.dispatched_pieces.get(lot, 0)
-	row["stage"] = progress.get_status(lot, row["steps"], row["stage"])
+	row["stage"] = progress.get_status(lot, row["stage"])
 
 
 def get_sheet_query(masters=None, status=None, search=None, season=None):
@@ -185,7 +193,7 @@ def get_lot_stages(lots) -> dict[str, str]:
 	progress = LotProgress(owner.lot for owner in owners)
 	for owner in sorted(owners, key=lambda owner: owner.status != "In Progress"):
 		if owner.lot not in stages:
-			stages[owner.lot] = progress.get_status(owner.lot, owner.steps, get_stage(owner.steps))
+			stages[owner.lot] = progress.get_status(owner.lot, get_stage(owner.steps))
 	return stages
 
 
@@ -236,3 +244,65 @@ def merge_step_order(sequences) -> list[str]:
 				order.insert(order.index(previous) + 1 if previous else len(order), action)
 			previous = action
 	return order
+
+
+def get_completed_time_and_actions(names) -> set[str]:
+	"""T&As whose last action (by idx) has an actual date, as `is_last_action_done` reads a sheet row."""
+	last_actuals = {}
+	for detail in frappe.get_all(
+		DETAIL,
+		filters={
+			"parenttype": TIME_AND_ACTION,
+			"parentfield": "details",
+			"parent": ["in", list(names) or [""]],
+		},
+		fields=["parent", "actual_date"],
+		order_by="parent asc, idx asc",
+	):
+		last_actuals[detail.parent] = detail.actual_date
+	return {name for name, actual in last_actuals.items() if actual}
+
+
+def get_sheet_tab_rows(against_ids=None) -> list:
+	"""In Progress T&As as the Machine and Manual tabs take them (Machine also takes a T&A with no Cutting Type), with their
+	pending qty; `is_pending`: on the tab with Show completed off (not fully dispatched, last action not done).
+	`against_ids` narrows to those Lots' and Production Orders' T&As."""
+	filters = {"status": OPEN_STATUS}
+	if against_ids is not None:
+		filters["against_id"] = ["in", list(against_ids) or [""]]
+	rows = frappe.get_all(
+		TIME_AND_ACTION,
+		filters=filters,
+		fields=["name", "against", "against_id", "item", "qty", "cutting_type"],
+		order_by="name asc",
+	)
+	dispatched = LotProgress(row.against_id for row in rows if row.against == LOT).dispatched_pieces
+	completed = get_completed_time_and_actions(row.name for row in rows)
+	tab_rows = []
+	for row in rows:
+		tab = row.cutting_type or SHEET_TABS[0]
+		if tab not in SHEET_TABS:
+			continue
+		is_lot = row.against == LOT
+		dispatched_qty = dispatched.get(row.against_id, 0) if is_lot else 0
+		pending_qty = get_pending_qty(row.qty, dispatched_qty)
+		tab_rows.append(
+			frappe._dict(
+				name=row.name,
+				tab=tab,
+				lot=row.against_id if is_lot else None,
+				ppo=None if is_lot else row.against_id,
+				item=row.item,
+				pending_qty=pending_qty,
+				is_pending=not (dispatched_qty > 0 and pending_qty <= 0) and row.name not in completed,
+			)
+		)
+	return tab_rows
+
+
+def get_pending_counts(tab_rows) -> dict[str, int]:
+	"""{tab: pending T&As}, the Machine and Manual tab badges."""
+	counts = dict.fromkeys(SHEET_TABS, 0)
+	for row in tab_rows:
+		counts[row.tab] += row.is_pending
+	return counts

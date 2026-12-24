@@ -57,6 +57,14 @@ def get_work_station_calendar(work_station: str) -> HolidayCalendar:
 	)
 
 
+def get_work_station_calendars(work_stations) -> dict[str, HolidayCalendar]:
+	"""{Work Station: leave days} of the given Work Stations; blanks are left out."""
+	return {
+		work_station: get_work_station_calendar(work_station)
+		for work_station in set(filter(None, work_stations))
+	}
+
+
 def set_holidays(doc, holidays: list[dict]) -> None:
 	"""Replace the Holidays table, sorted by date; a date may appear once."""
 	rows = sorted(

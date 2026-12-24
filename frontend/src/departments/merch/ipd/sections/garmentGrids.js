@@ -299,6 +299,12 @@ export function packingValuesFor(panel, matrix) {
 
 const panelColumn = (packing, part) => `${packing}${COLUMN_SEPARATOR}${part}`
 
+// Fixed widths fit 7 dia / 6 kg characters plus cell padding; compact keeps the column fill narrow.
+const PANEL_CELL = {
+	dia: { width: 92, configurable: false, compact: true, fill: true },
+	weight: { width: 80, configurable: false, compact: true, fill: true },
+}
+
 export function panelGroupGrid(matrix, panel, { diaOptions = [] } = {}) {
 	const packings = packingValuesFor(panel, matrix)
 	const grouped = panelValuesFor(panel).length > 1
@@ -307,8 +313,8 @@ export function panelGroupGrid(matrix, panel, { diaOptions = [] } = {}) {
 		rowHeaderLabel: matrix?.attributes?.primary || "",
 		rows: (panel?.rows || []).map((row) => ({ key: String(row.primary_value), label: String(row.primary_value) })),
 		columns: packings.flatMap((packing) => [
-			{ key: panelColumn(packing, "dia"), label: `${packing} Dia`, ...diaColumn(diaOptions), fill: true },
-			{ key: panelColumn(packing, "weight"), label: `${packing} kg`, type: "number", precision: 4, min: 0.0001, field: "weight", fill: true },
+			{ key: panelColumn(packing, "dia"), label: `${packing} Dia`, group: packing, heading: "Dia", ...diaColumn(diaOptions), ...PANEL_CELL.dia },
+			{ key: panelColumn(packing, "weight"), label: `${packing} kg`, group: packing, heading: "kg", type: "number", precision: 4, min: 0.0001, field: "weight", ...PANEL_CELL.weight },
 		]),
 		model: Object.fromEntries((panel?.rows || []).map((row) => [String(row.primary_value), Object.fromEntries(packings.flatMap((packing) => [
 			[panelColumn(packing, "dia"), row.values?.[packing]?.dia ?? null],

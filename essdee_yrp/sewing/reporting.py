@@ -5,7 +5,7 @@ from datetime import date as date_type
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt, getdate
+from frappe.utils import cint, cstr, flt, getdate
 from yrp.attribute_links import value as attribute_value
 from yrp.utils import update_if_string_instance
 from yrp.yrp.doctype.yrp_item_production_detail.yrp_item_production_detail import get_ipd_primary_values
@@ -16,6 +16,7 @@ from essdee_yrp.sewing.entry import _variant_attributes
 DATE_FIELDS = {
 	"FI Date": "fi_date",
 	"Input Date": "input_date",
+	"Delivered Date": "delivered_date",
 	"Last Sewing Output": "last_output_date",
 	"Total Running Days": "running_days",
 }
@@ -27,18 +28,49 @@ READINESS_FIELDS = {
 }
 
 
-def _report_plans(supplier, *, open_only=False, lot=None, item=None):
+def _is_truthy(value):
+	if isinstance(value, str):
+		return value.strip().lower() in ("1", "true", "yes")
+	return bool(cint(value))
+
+
+def _in_date_range(value, start, end):
+	if start is not None and value < start:
+		return False
+	if end is not None and value > end:
+		return False
+	return True
+
+
+def _delivered_date_range(delivered_from, delivered_to):
+	start = (
+		None
+		if delivered_from is None or (isinstance(delivered_from, str) and not delivered_from.strip())
+		else _report_date(delivered_from, "Delivered From Date", title=_("Invalid Delivered Date"))
+	)
+	end = (
+		None
+		if delivered_to is None or (isinstance(delivered_to, str) and not delivered_to.strip())
+		else _report_date(delivered_to, "Delivered To Date", title=_("Invalid Delivered Date"))
+	)
+	if start and end and start > end:
+		frappe.throw(_("Delivered From Date cannot be after Delivered To Date."))
+	return start, end
+
+
+def _report_plans(supplier, *, open_only=False, open_status=None, lot=None, item=None):
 	from essdee_yrp.sewing.read_models import _plans
 
 	frappe.has_permission("SD YRP Sewing Plan", "read", throw=True)
 	frappe.has_permission("SD YRP Sewing Plan", "report", throw=True)
+	status_filter = "Open" if open_only else open_status
 	plans = _plans(supplier, lots=[lot] if lot else None, items=[item] if item else None)
 	names = list({row.work_order for row in plans if row.work_order})
 	work_orders = {}
 	if names:
 		filters = {"name": ["in", names]}
-		if open_only:
-			filters["open_status"] = "Open"
+		if status_filter:
+			filters["open_status"] = status_filter
 		else:
 			filters["supplier"] = cstr(supplier).strip()
 		work_orders = {
@@ -51,9 +83,13 @@ def _report_plans(supplier, *, open_only=False, lot=None, item=None):
 			)
 		}
 	# Status scopes the supplier on the plan, as MRP does. DPR retains its owner check.
-	plans = [row for row in plans if row.work_order in work_orders or (not open_only and not row.work_order)]
+	plans = [
+		row
+		for row in plans
+		if row.work_order in work_orders or (not status_filter and not row.work_order)
+	]
 	# MRP's plan scan follows its primary key; get_list otherwise defaults to modified desc.
-	return sorted(plans, key=lambda row: row.name) if open_only else plans
+	return sorted(plans, key=lambda row: row.name) if status_filter else plans
 
 
 def _snapshot(
@@ -141,10 +177,38 @@ def _quantity_key(label):
 	return label.lower().replace(" ", "_")
 
 
-def status_summary(supplier):
-	plans = _report_plans(supplier, open_only=True)
+def status_summary(supplier, closed=0, delivered_from=None, delivered_to=None):
+	is_closed = _is_truthy(closed)
+	plans = _report_plans(supplier, open_status="Close" if is_closed else "Open")
+	start, end = _delivered_date_range(delivered_from, delivered_to) if is_closed else (None, None)
 	if not plans:
 		return {"header1": [], "header2": [], "header3": [], "data": []}
+	work_orders = list({row.work_order for row in plans})
+	delivery_challans = (
+		frappe.get_all(
+			"YRP Delivery Challan",
+			filters={"work_order": ["in", work_orders], "docstatus": 1},
+			fields=["name", "work_order", "posting_date"],
+			limit=0,
+		)
+		if work_orders
+		else []
+	)
+	if start is not None or end is not None:
+		matching_wos = {
+			row.work_order
+			for row in delivery_challans
+			if row.posting_date and _in_date_range(getdate(row.posting_date), start, end)
+		}
+		# Keep sibling closed plans sharing (item, lot) so cross-WO merges and
+		# per-colour max(delivered_date) match full assembly exactly.
+		candidate_item_lots = {(row.item, row.lot) for row in plans if row.work_order in matching_wos}
+		plans = [row for row in plans if (row.item, row.lot) in candidate_item_lots]
+		if not plans:
+			return {"header1": [], "header2": [], "header3": [], "data": []}
+		work_orders = list({row.work_order for row in plans})
+		work_order_set = set(work_orders)
+		delivery_challans = [row for row in delivery_challans if row.work_order in work_order_set]
 	snapshot = _snapshot(plans, status_order=True)
 	settings = frappe.get_cached_doc("SD YRP MRP Settings")
 	configuration = get_sewing_input_configuration()
@@ -167,7 +231,6 @@ def status_summary(supplier):
 		)
 		for row in settings.sewing_plan_status_summary
 	]
-	work_orders = list({row.work_order for row in plans})
 	# DC/GRN lifecycle hooks rebuild garment-piece projections here. Raw stock
 	# deliverables can include multiple panels and accessories with other UOMs.
 	calculated = (
@@ -181,12 +244,60 @@ def status_summary(supplier):
 		if work_orders
 		else []
 	)
+	dc_names = [row.name for row in delivery_challans]
+	delivery_challan_items = (
+		frappe.get_all(
+			"YRP Delivery Challan Item",
+			filters={
+				"parent": ["in", dc_names],
+				"parenttype": "YRP Delivery Challan",
+				"parentfield": "items",
+				"qty": [">", 0],
+			},
+			fields=["parent", "item_variant", "set_combination", "qty"],
+			limit=0,
+		)
+		if dc_names
+		else []
+	)
+	set_ipds = [ipd.name for ipd in snapshot.ipds.values() if ipd.is_set_item]
+	panel_parts = defaultdict(dict)
+	if set_ipds and delivery_challan_items:
+		for row in frappe.get_all(
+			"SD YRP Stiching Item Detail",
+			filters={"parent": ["in", set_ipds], "parenttype": "YRP Item Production Detail"},
+			fields=["parent", "stiching_attribute_value", "set_item_attribute_value"],
+			limit=0,
+		):
+			panel = attribute_value(row.stiching_attribute_value)
+			if panel:
+				panel_parts[row.parent][panel] = attribute_value(row.set_item_attribute_value)
 	attributes = _variant_attributes(
-		{row.item_variant for row in [*snapshot.orders, *snapshot.details, *calculated] if row.item_variant}
+		{
+			row.item_variant
+			for row in [*snapshot.orders, *snapshot.details, *calculated, *delivery_challan_items]
+			if row.item_variant
+		}
 	)
 	data, columns = _assemble_status(
-		snapshot, calculated, attributes, settings, default_received_type, columns
+		snapshot,
+		calculated,
+		attributes,
+		settings,
+		default_received_type,
+		columns,
+		delivery_challans=delivery_challans,
+		delivery_challan_items=delivery_challan_items,
+		panel_parts=panel_parts,
+		work_order_status="Closed" if is_closed else "Open",
 	)
+	if start is not None or end is not None:
+		data = [
+			row
+			for row in data
+			if row.get("delivered_date") is not None
+			and _in_date_range(getdate(row["delivered_date"]), start, end)
+		]
 	headers = [
 		"Order Qty",
 		"Delivered Qty",
@@ -211,12 +322,26 @@ def status_summary(supplier):
 	}
 
 
-def _assemble_status(snapshot, calculated, attributes, settings, default_received_type, columns):
+def _assemble_status(
+	snapshot,
+	calculated,
+	attributes,
+	settings,
+	default_received_type,
+	columns,
+	*,
+	delivery_challans=None,
+	delivery_challan_items=None,
+	panel_parts=None,
+	work_order_status="Open",
+):
 	columns = list(columns)
 	groups = {}
+	plan_group_keys = defaultdict(set)
 	dates = defaultdict(lambda: defaultdict(list))
 	checking_totals = defaultdict(float)
 	calculated_by_wo, orders_by_plan, entries_by_plan, details_by_entry = (defaultdict(list) for _ in range(4))
+	dcs_by_wo, dc_items_by_dc = defaultdict(list), defaultdict(list)
 	for row in calculated:
 		calculated_by_wo[row.parent].append(row)
 	for row in snapshot.orders:
@@ -225,19 +350,32 @@ def _assemble_status(snapshot, calculated, attributes, settings, default_receive
 		entries_by_plan[entry.sewing_plan].append(entry)
 	for row in snapshot.details:
 		details_by_entry[row.parent].append(row)
+	for challan in delivery_challans or ():
+		if challan.get("docstatus", 1) == 1:
+			dcs_by_wo[challan.work_order].append(challan)
+	for row in delivery_challan_items or ():
+		if row.get("parentfield", "items") == "items" and flt(row.get("qty")) > 0:
+			dc_items_by_dc[row.parent].append(row)
 
-	def group(plan, row):
+	def row_key(plan, row):
 		ipd, bucket, _size = _bucket_context(snapshot, plan, row, attributes)
 		variant = attributes.get(row.item_variant, {})
 		non_size = tuple(sorted(v for k, v in variant.items() if k != ipd.primary_item_attribute)) or None
 		combination = update_if_string_instance(row.set_combination) or {}
-		key = (plan.item, plan.lot, non_size, tuple(sorted(combination.items())))
+		comb_key = tuple(sorted(combination.items()))
+		key = (plan.item, plan.lot, non_size, comb_key)
+		return key, ipd, bucket, variant, combination, comb_key
+
+	def group(plan, row):
+		key, ipd, bucket, variant, combination, comb_key = row_key(plan, row)
 		# MRP always shows both variant and major colour for a set, including equal colours.
 		colour = (
 			f"{variant.get(ipd.packing_attribute, '')} ({combination.get('major_colour', '')})"
 			if ipd.is_set_item
 			else combination.get("major_colour", "")
 		)
+		part = attribute_value(bucket["part"])
+		plan_group_keys[(plan.name, comb_key, part if ipd.is_set_item else None)].add(key)
 		return key, groups.setdefault(
 			key,
 			{
@@ -246,8 +384,8 @@ def _assemble_status(snapshot, calculated, attributes, settings, default_receive
 				"sewing_plan": plan.name,
 				"work_order": plan.work_order,
 				"colour": colour,
-				"part": attribute_value(bucket["part"]),
-				"work_order_status": "Open",
+				"part": part,
+				"work_order_status": work_order_status,
 			},
 		)
 
@@ -280,6 +418,38 @@ def _assemble_status(snapshot, calculated, attributes, settings, default_receive
 						dates[key]["input_date"].append(getdate(entry.entry_date))
 					if entry.input_type == settings.sewing_line_output_type:
 						dates[key]["last_output_date"].append(getdate(entry.entry_date))
+	# Resolve submitted DC posting dates onto existing colour/part groups without
+	# inserting accessory rows or perturbing group insertion order.
+	for plan in snapshot.plans.values():
+		challans = dcs_by_wo.get(plan.work_order)
+		if not challans:
+			continue
+		lot = snapshot.lots.get(plan.lot)
+		ipd = snapshot.ipds.get(lot.production_detail) if lot else None
+		if not ipd:
+			continue
+		stiching_attr = ipd.get("stiching_attribute")
+		ipd_panel_parts = (panel_parts or {}).get(ipd.name, {})
+		for challan in challans:
+			if not challan.posting_date:
+				continue
+			dc_date = getdate(challan.posting_date)
+			for row in dc_items_by_dc.get(challan.name, ()):
+				key, _ipd, _bucket, variant, _combination, comb_key = row_key(plan, row)
+				if key in groups:
+					dates[key]["delivered_date"].append(dc_date)
+					continue
+				if not comb_key:
+					continue
+				dc_part = None
+				if ipd.is_set_item:
+					dc_part = variant.get(ipd.set_item_attribute) or (
+						ipd_panel_parts.get(variant.get(stiching_attr)) if stiching_attr else None
+					)
+				for matched_key in plan_group_keys.get(
+					(plan.name, comb_key, dc_part if ipd.is_set_item else None), ()
+				):
+					dates[matched_key]["delivered_date"].append(dc_date)
 	for key, values in groups.items():
 		line = flt(values.get(settings.sewing_line_output_type))
 		checking = checking_totals[key]
@@ -287,7 +457,12 @@ def _assemble_status(snapshot, calculated, attributes, settings, default_receive
 		values["Line Stock"] = line - flt(values.get(settings.sewing_input_qty_type))
 		values["Stock"] = values["Checking Stock"] = values["checking_stock"] = checking - line
 		values["GRN Pending"] = flt(values.get("Delivered Qty")) - flt(values.get("GRN Qty"))
-		for name, aggregate in (("fi_date", min), ("input_date", min), ("last_output_date", max)):
+		for name, aggregate in (
+			("fi_date", min),
+			("input_date", min),
+			("delivered_date", max),
+			("last_output_date", max),
+		):
 			values[name] = aggregate(dates[key][name]) if dates[key][name] else None
 		values["running_days"] = (
 			(values["last_output_date"] - values["input_date"]).days
@@ -334,9 +509,9 @@ def _assemble_status(snapshot, calculated, attributes, settings, default_receive
 	)
 
 
-def _report_date(value, label):
+def _report_date(value, label, *, title=None):
 	"""Require an explicit date without Frappe's empty-input or zero-date fallback."""
-	title = _("Invalid DPR Date")
+	title = title or _("Invalid DPR Date")
 	if value is None or (isinstance(value, str) and not value.strip()):
 		frappe.throw(_("{0} is required.").format(_(label)), title=title)
 	parsed = None

@@ -86,6 +86,7 @@
 	"purchase:items",
 	"purchase:item_prices",
 	"purchase:bill_tracking",
+	"purchase:purchase_invoices",
 	"purchase:po_material_requests",
 	"purchase:fabric_bills",
 	"purchase:goods_received_notes",
@@ -117,6 +118,7 @@
 	"merch-purchase:item_conversions",
 	"merch-purchase:box_stickers",
 	"merch-purchase:excel_stickers",
+	"merch-purchase:item_attribute_values",
 	"merch-purchase:reports",
 	"merch-pd:lots",
 	"merch-pd:item_production_details",
@@ -149,6 +151,7 @@
 	"planning:rework_details",
 	"planning:purchase_orders",
 	"planning:box_stickers",
+	"planning:product_seasons",
 	"planning:reports",
 	"pd:products",
 	"pd:product_releases",
@@ -162,5 +165,6 @@
 	"accounts:lotwise_item_profits",
 	"accounts:reports",
 	"hr:bill_tracking",
+	"hr:payroll_process",
 	"hr:reports"
 ]

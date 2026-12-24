@@ -71,6 +71,7 @@ def get_columns():
 		{"fieldname": "tax", "label": "Tax", "fieldtype": "Data", "width": 100},
 		{"fieldname": "discount_percentage", "label": "Discount %", "fieldtype": "Float", "width": 100},
 		{"fieldname": "lot", "label": "Lot", "fieldtype": "Link", "options": "SD YRP Lot", "width": 100},
+		{"fieldname": "ppo", "label": "PPO", "fieldtype": "Data", "width": 250},
 		{"fieldname": "status", "label": "Status", "fieldtype": "Data", "width": 200},
 		{"fieldname": "modified", "label": "Modified", "fieldtype": "Date", "width": 100},
 		{
@@ -180,4 +181,32 @@ def get_data(filters):
 
 	query = query.orderby(po.modified, order=Order.desc)
 	# User decision (2026-10-20): display the stored ERP UOM.
-	return query.run(as_dict=True)
+	data = query.run(as_dict=True)
+	ppo_by_po = get_ppo_by_purchase_order({row.name for row in data})
+	for row in data:
+		row.ppo = ppo_by_po.get(row.name)
+	return data
+
+
+def get_ppo_by_purchase_order(purchase_orders):
+	"""PO header Production Orders as "PPO - Item Name", in table order."""
+	if not purchase_orders:
+		return {}
+	ppo = frappe.qb.DocType("SD YRP Purchase Order Production Order")
+	rows = (
+		frappe.qb.from_(ppo)
+		.select(ppo.parent, ppo.production_order, ppo.item_name)
+		.where(
+			(ppo.parenttype == "Purchase Order")
+			& (ppo.parentfield == "production_orders")
+			& ppo.parent.isin(list(purchase_orders))
+		)
+		.orderby(ppo.parent)
+		.orderby(ppo.idx)
+		.run(as_dict=True)
+	)
+	ppo_by_po = {}
+	for row in rows:
+		label = " - ".join(filter(None, (row.production_order, row.item_name)))
+		ppo_by_po.setdefault(row.parent, []).append(label)
+	return {parent: ", ".join(labels) for parent, labels in ppo_by_po.items()}

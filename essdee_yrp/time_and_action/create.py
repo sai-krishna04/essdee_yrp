@@ -4,6 +4,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, flt, getdate, nowdate
 
+from essdee_yrp.leave_allocation.holidays import get_work_station_calendars
 from essdee_yrp.time_and_action.holidays import get_company_holidays
 from essdee_yrp.time_and_action.schedule import ScheduleRow, build_schedule
 
@@ -20,8 +21,14 @@ def get_master_dependencies(master) -> dict[str, list[str]]:
 	return dependencies
 
 
-def get_master_schedule(master, start_date) -> dict:
-	rows = [ScheduleRow(row.action, row.lead_time) for row in master.details]
+def get_master_schedule(master, start_date, work_stations: dict | None = None) -> dict:
+	"""`work_stations`: {action: Work Station} whose leave days that action skips; other actions use the Company holidays."""
+	work_stations = work_stations or {}
+	calendars = get_work_station_calendars(work_stations.values())
+	rows = [
+		ScheduleRow(row.action, row.lead_time, holidays=calendars.get(work_stations.get(row.action)))
+		for row in master.details
+	]
 	return build_schedule(rows, get_master_dependencies(master), start_date, get_company_holidays())
 
 
@@ -71,7 +78,8 @@ def _validate_dependency(action, dependency, position):
 @frappe.whitelist()
 def get_schedule_preview(master: str, start_date: str) -> list[dict]:
 	master_doc = _get_usable_master(master)
-	schedule = get_master_schedule(master_doc, getdate(start_date))
+	work_stations = {row.action: get_work_station(row.action) for row in master_doc.details}
+	schedule = get_master_schedule(master_doc, getdate(start_date), work_stations)
 	dependencies = get_master_dependencies(master_doc)
 	return [
 		{
@@ -80,7 +88,7 @@ def get_schedule_preview(master: str, start_date: str) -> list[dict]:
 			"lead_time": row.lead_time,
 			"date": schedule[row.action],
 			"depends_on": dependencies.get(row.action, []),
-			"work_station": get_work_station(row.action),
+			"work_station": work_stations[row.action],
 		}
 		for row in master_doc.details
 	]
@@ -110,8 +118,11 @@ def create_time_and_action(
 def set_rows_from_master(doc) -> None:
 	"""Snapshot the master's steps, dependencies and planned dates onto `doc`."""
 	master = _get_usable_master(doc.master)
-	schedule = get_master_schedule(master, getdate(doc.start_date))
-	work_stations = doc.flags.work_stations or {}
+	chosen = doc.flags.work_stations or {}
+	work_stations = {
+		row.action: get_work_station(row.action, chosen.get(row.action)) for row in master.details
+	}
+	schedule = get_master_schedule(master, getdate(doc.start_date), work_stations)
 	for index, row in enumerate(master.details, start=1):
 		day = schedule[row.action]
 		doc.append(
@@ -126,7 +137,7 @@ def set_rows_from_master(doc) -> None:
 				"rescheduled_date": day,
 				"rescheduled_start_date": day,
 				"index2": index,
-				"work_station": get_work_station(row.action, work_stations.get(row.action)),
+				"work_station": work_stations[row.action],
 			},
 		)
 	for row in master.action_master_dependent_details:
@@ -227,5 +238,7 @@ def _validate_order_has_no_lots(order):
 	lots = get_linked_lots(order)
 	if lots:
 		frappe.throw(
-			_("Lots {0} are linked to this Production Order. Create the T&A from the Lot.").format(", ".join(lots))
+			_("Lots {0} are linked to this Production Order. Create the T&A from the Lot.").format(
+				", ".join(lots)
+			)
 		)

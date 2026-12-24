@@ -17,10 +17,12 @@ export function buildStockHeaderFields(operation, form, editor) {
 	if (operation === "stock_entry") {
 		link("from_supplier", "From Location", "Supplier", false, protectedFields || receipt)
 		link("to_supplier", "To Location", "Supplier", false, protectedFields || receipt)
+		if (form.material_request) link("material_request", "Material Request", "SD YRP Material Request", false, true)
 		if (receipt) link("outgoing_stock_entry", "Outgoing Stock Entry", "YRP Stock Entry", true, true)
 		link("from_warehouse", "From Warehouse", "Warehouse", form.purpose !== "Material Receipt", protectedFields || receipt || form.purpose === "Material Receipt")
 		if (["Send to Warehouse", "Material Receipt", "Receive at Warehouse"].includes(form.purpose) || protectedFields) link("to_warehouse", "To Warehouse", "Warehouse", true, protectedFields || receipt)
 		if (form.purpose === "Send to Warehouse") fields.push({ fieldname: "skip_transit", label: "Skip Transit", fieldtype: "Check" })
+		fields.push({ fieldname: "sd_yrp_excess_from_purchase_order", label: "Excess from Purchase Order", fieldtype: "Check", read_only: protectedFields })
 		link("transfer_supplier", "Transfer Supplier", "Supplier", false, protectedFields)
 		fields.push({ fieldname: "vehicle_no", label: "Vehicle No", fieldtype: "Data", read_only: protectedFields })
 		link("terms_and_condition", "Terms and Condition", "YRP Terms and Condition", false, protectedFields)

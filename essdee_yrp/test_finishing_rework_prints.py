@@ -180,6 +180,26 @@ class TestFinishingReworkPrints(TestCase):
 		self.assertIn("GRN Rework Item - RW-", html)
 		self.assertIn("DIRECTLY OK PCS", html)
 
+	def test_each_rework_prints_its_own_number(self):
+		grns = frappe.db.sql(
+			"""SELECT grn_number FROM `tabSD YRP GRN Rework Item` WHERE completed = 0
+			GROUP BY grn_number HAVING COUNT(*) > 1 LIMIT 1"""
+		)
+		if not grns or not frappe.db.exists("Print Format", "Essdee Rework Print"):
+			self.skipTest("No GRN with several pending reworks or format not synced on this site")
+		grn = grns[0][0]
+		series = list(rework_items.get_rework_items(grn_number=grn)[0]["report_detail"])
+		self.assertGreater(len(series), 1)
+		every = frappe.get_print("YRP Goods Received Note", grn, "Essdee Rework Print", no_letterhead=1)
+		try:
+			frappe.form_dict.rework = series[1]
+			chosen = frappe.get_print("YRP Goods Received Note", grn, "Essdee Rework Print", no_letterhead=1)
+		finally:
+			frappe.form_dict.pop("rework", None)
+		self.assertEqual(chosen.count("GRN Rework Item - RW-"), 1)
+		self.assertIn(f"GRN Rework Item - {series[1]}", chosen)
+		self.assertEqual(every.count("GRN Rework Item - RW-"), len(series))
+
 	def test_mistake_types_of_one_grn_colour_show_as_one_row(self):
 		# Newest first, as get_rework_sources orders them; RW-1 is the oldest series.
 		sources = [

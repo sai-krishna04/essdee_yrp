@@ -1,0 +1,87 @@
+{
+ "_readme": [
+  "I2A SUPPLIER-BILL CONFIG: reference file for the Bill Tracking supplier bill reader, same setup as essdee's i2a_config/lr_extraction.json.",
+  "This file is the source of truth. Edit it first, then apply it on a site (after bench migrate) with:",
+  "  bench --site <site> execute essdee_yrp.supplier_bill.i2a.deploy_supplier_bill_config",
+  "That creates the OpenRouter AI Provider Account and the AI Model when missing (never storing a key), creates or updates the 'Supplier Bill Extraction' I2A Action, and sets MRP Settings > Supplier Bill I2A Action.",
+  "The model's key lives in AI Provider Account 'OpenRouter' (Desk), shared with LR Extraction.",
+  "Written from 100 production bill scans (Dec 2026): the GRN number sits on Essdee's printed GOODS RECEIVED NOTE pages inside the bundle."
+ ],
+ "ai_provider_accounts": [
+  {
+   "doctype": "AI Provider Account",
+   "account_name": "OpenRouter",
+   "provider": "OpenRouter",
+   "auth_type": "API Key",
+   "enabled": 1,
+   "_note": "Created without a key when missing; paste the OpenRouter key in Desk. Shared with LR Extraction."
+  }
+ ],
+ "ai_models": [
+  {
+   "doctype": "AI Model",
+   "model_label": "Gemini 3.1 Lite",
+   "enabled": 1,
+   "account": "OpenRouter",
+   "provider": "OpenRouter",
+   "model_id": "google/gemini-3.1-flash-lite",
+   "supports_vision": 1,
+   "supports_json_mode": 1,
+   "max_tokens": 8192,
+   "temperature": 0,
+   "_note": "Same model as LR Extraction on production."
+  }
+ ],
+ "i2a_action": {
+  "doctype": "I2A Action",
+  "action_name": "Supplier Bill Extraction",
+  "enabled": 1,
+  "mode": "Manual",
+  "purpose": "Read the supplier and the GRN numbers from a scanned supplier bill bundle uploaded on YRP Bill Tracking, so Create YRP Purchase Invoice can select those GRNs.",
+  "max_rounds": 1,
+  "max_calls_per_run": 3,
+  "run_seconds_budget": 240,
+  "use_ocr_anchored_repair": 0,
+  "use_crop_back_check": 0,
+  "use_verify_crops": 0,
+  "use_bbox_snap": 0,
+  "skip_model_verify": 1,
+  "agent_text_only": 0,
+  "deterministic_first": 0,
+  "agent_fallback": 0,
+  "_schema_notes": "No field is required and no bbox is required: a bill can have no GRN page, and multi-page bundles disable pixel grounding. GRN numbers are matched against unbilled GRNs afterwards in essdee_yrp.supplier_bill.grns, not by the engine.",
+  "instructions": "You read a scanned supplier bill bundle sent to Essdee Knitting Mills Private Limited (GSTIN 33AAECE7034R1ZA, Tirupur). Each image is one page, in order.\n\nThe bundle has several pages in any order. Typical pages:\n1. The supplier's tax invoice, labour bill, job-work bill or quotation. Printed or handwritten. It may list the supplier's DC numbers (\"DC No: 501, 502, 516\") and a PO number.\n2. The supplier's own delivery notes / DCs, usually handwritten books titled DELIVERY NOTE or DC with a \"Bill No\" or \"DC No\" at the top left.\n3. Essdee's printed GOODS RECEIVED NOTE pages. These carry the GRN number. Title \"GOODS RECEIVED NOTE\" or \"Goods Received Note\" at the top right, then \"Date\", then \"No.:\" followed by the GRN number. The number often wraps onto the next line (\"No.: YRP-GRN-2026-\" then \"01363\"); join the pieces. These pages also print Supplier Doc No, Vehicle No, Against (Purchase Order or Work Order) and Against No.\n4. Essdee's printed DELIVERY CHALLAN, PURCHASE ORDER and WORK ORDER pages. Ignore their numbers.\n\nGRN number formats:\n- YRP-GRN-<4-digit year>-<5 digits>, for example YRP-GRN-2026-01363.\n- Older: GRN-<4-digit financial year>-<5 digits>, for example GRN-2627-08025.\n- An amended GRN adds -1 or -2 at the end, for example YRP-GRN-2026-00679-1.\n- Rarely a GRN number is handwritten on the supplier's bill; include it.\n\nNever report these as GRN numbers: Delivery Challan numbers (DC-2627-05862), Purchase Order numbers (YRP-PO-2026-00147, PO-2627-1258), Work Order numbers (WO-2627-01585), SCN numbers, Lot numbers (F0426-88/2), invoice or bill numbers, e-way bill numbers, vehicle numbers.\n\nCopy every GRN number exactly as printed, character by character, keeping the YRP- prefix when it is printed. List each GRN once, even when the same GRN page appears twice. If there is no Goods Received Note page and no handwritten GRN number, return an empty list. Do not guess.\n\nsupplier_name and supplier_gstin belong to the seller who issued the bill, never Essdee. Take them from the bill header. Use an empty string when not visible.\n\nReturn ONLY one JSON object with the keys supplier_name, supplier_gstin and grn_numbers.\nsupplier_name and supplier_gstin are objects; grn_numbers is an array of objects, one per GRN, empty when there is none.\nEvery object has the form {\"value\": <text>, \"raw_text\": <as printed>, \"confidence\": <0..1>, \"bbox\": null}. Always set bbox to null: the pages are a bundle and boxes are not used.\nExample: {\"supplier_name\": {\"value\": \"ABC Prints\", \"raw_text\": \"ABC PRINTS\", \"confidence\": 0.9, \"bbox\": null}, \"supplier_gstin\": {\"value\": \"33ABCDE1234F1Z5\", \"raw_text\": \"33ABCDE1234F1Z5\", \"confidence\": 0.9, \"bbox\": null}, \"grn_numbers\": [{\"value\": \"YRP-GRN-2026-01363\", \"raw_text\": \"YRP-GRN-2026-\\n01363\", \"confidence\": 0.95, \"bbox\": null}]}",
+  "rules": "1. grn_numbers come only from Essdee GOODS RECEIVED NOTE pages or a GRN number handwritten on the bill; never DC, PO, WO, lot, invoice or e-way bill numbers.\n2. supplier_name and supplier_gstin belong to the seller, never Essdee (33AAECE7034R1ZA).",
+  "output_schema": [
+   {
+    "key": "supplier_name",
+    "label": "Supplier Name",
+    "hint": "The seller who issued the bill, from the bill header. Never Essdee."
+   },
+   {
+    "key": "supplier_gstin",
+    "label": "Supplier GSTIN",
+    "format": "strip-spaces",
+    "hint": "The seller's 15-character GSTIN. Never 33AAECE7034R1ZA (Essdee)."
+   },
+   {
+    "key": "grn_numbers",
+    "label": "GRN No",
+    "kind": "array",
+    "format": "strip-spaces",
+    "hint": "Each GRN number once, exactly as printed after 'No.:' on a GOODS RECEIVED NOTE page, joining a number that wraps onto the next line, e.g. YRP-GRN-2026-01363 or GRN-2627-08025."
+   }
+  ],
+  "models": [
+   {
+    "ai_model": "Gemini 3.1 Lite",
+    "remarks": "Reads the bill pages; same model as LR Extraction.",
+    "is_orchestrator": 1,
+    "is_verifier": 0
+   }
+  ]
+ },
+ "mrp_settings": {
+  "supplier_bill_i2a_action": "Supplier Bill Extraction"
+ }
+}

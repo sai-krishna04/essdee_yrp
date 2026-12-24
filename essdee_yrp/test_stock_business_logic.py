@@ -255,9 +255,46 @@ class TestStockBusinessLogic(IntegrationTestCase):
 		self.assertEqual(stock_entry.to_warehouse, "Main Warehouse")
 		self.assertEqual(stock_entry.against, "SD YRP FG Stock Entry")
 		self.assertEqual(stock_entry.items[0].rate, 20)
-		self.assertEqual(stock_entry.items[0].allow_zero_valuation_rate, 1)
+		self.assertEqual(stock_entry.items[0].allow_zero_valuation_rate, 0)
 		self.assertEqual(stock_entry.items[0].lot, "FG Lot")
 		self.assertEqual(stock_entry.items[0].quality_grade, "A")
+
+	def test_fg_stock_entry_autofills_rate_from_last_sle_valuation_rate(self):
+		doc = frappe.new_doc("SD YRP FG Stock Entry")
+		doc.warehouse = "Main Warehouse"
+		doc.consumed = 0
+		row = frappe.new_doc("SD YRP FG Stock Entry Detail")
+		row.update({"item_variant": "VAR-1", "qty": 4, "uom": "Box", "conversion_factor": 5, "rate": 0})
+
+		module = "essdee_yrp.essdee_yrp.doctype.sd_yrp_fg_stock_entry.sd_yrp_fg_stock_entry"
+		with (
+			patch(f"{module}.apply_item_uom"),
+			patch(f"{module}.get_last_sle_valuation_rate", return_value=135.75) as mock_lookup,
+		):
+			doc._prepare_row(row)
+
+		mock_lookup.assert_called_once_with("VAR-1")
+		self.assertAlmostEqual(row.rate, 135.75 * 5)
+
+		doc.name = "FG-VAL-TEST-1"
+		doc.posting_date = "2026-08-18"
+		doc.posting_time = "10:30:00"
+		doc.comments = "Auto SLE valuation rate receipt"
+		doc.items = [row]
+		stock_entry = _StockEntryStub()
+		detail_meta = MagicMock()
+		detail_meta.get_field.return_value = True
+		with (
+			patch(f"{module}.frappe.has_permission"),
+			patch(f"{module}.frappe.new_doc", return_value=stock_entry),
+			patch(f"{module}.frappe.get_meta", return_value=detail_meta),
+			patch(f"{module}.get_dimension_fieldnames", return_value=["lot"]),
+			patch(f"{module}.get_default_fg_lot", return_value="FG Lot"),
+		):
+			FGStockEntry._make_yrp_stock_entry(doc)
+
+		self.assertAlmostEqual(stock_entry.items[0].rate, 135.75)
+		self.assertEqual(stock_entry.items[0].allow_zero_valuation_rate, 0)
 
 	def test_fg_stock_entry_receipt_allows_zero_rate_by_default(self):
 		doc = frappe.new_doc("SD YRP FG Stock Entry")
@@ -270,14 +307,40 @@ class TestStockBusinessLogic(IntegrationTestCase):
 		module = "essdee_yrp.essdee_yrp.doctype.sd_yrp_fg_stock_entry.sd_yrp_fg_stock_entry"
 		with (
 			patch(f"{module}.apply_item_uom"),
-			patch(f"{module}.get_stock_balance", return_value=(0, 0)),
-			patch(f"{module}.get_item_variant_price", return_value=0),
+			patch(f"{module}.get_last_sle_valuation_rate", return_value=0.0),
 		):
 			doc._prepare_row(row)
 			self.assertEqual(row.rate, 0)
 
 			row.allow_zero_valuation_rate = 0
 			self.assertRaises(frappe.ValidationError, doc._prepare_row, row)
+
+	def test_get_last_sle_valuation_rate_ignores_lot_and_falls_back_to_template(self):
+		from essdee_yrp.essdee_yrp.doctype.sd_yrp_fg_stock_entry.sd_yrp_fg_stock_entry import (
+			get_last_sle_valuation_rate,
+		)
+
+		module = "essdee_yrp.essdee_yrp.doctype.sd_yrp_fg_stock_entry.sd_yrp_fg_stock_entry"
+		# Takes latest non-zero SLE across any lot/warehouse directly for exact item
+		with patch(f"{module}.frappe.db.sql", return_value=[(142.5,)]) as mock_sql:
+			self.assertEqual(get_last_sle_valuation_rate("STYLE-TEMPLATE-80 cm"), 142.5)
+			self.assertEqual(mock_sql.call_count, 1)
+			self.assertNotIn("lot =", mock_sql.call_args.args[0])
+
+		# Falls back to sibling variant of same template across any lot
+		with (
+			patch(f"{module}.frappe.db.sql", side_effect=[[], [(88.5,)]]) as mock_sql,
+			patch(f"{module}.frappe.db.get_value", return_value="STYLE-TEMPLATE"),
+		):
+			self.assertEqual(get_last_sle_valuation_rate("STYLE-TEMPLATE-80 cm"), 88.5)
+			self.assertEqual(mock_sql.call_count, 2)
+
+		# Returns 0.0 when old stock ledger has no positive rate
+		with (
+			patch(f"{module}.frappe.db.sql", side_effect=[[], []]),
+			patch(f"{module}.frappe.db.get_value", return_value="STYLE-TEMPLATE"),
+		):
+			self.assertEqual(get_last_sle_valuation_rate("STYLE-TEMPLATE-80 cm"), 0.0)
 
 	def test_item_conversion_preserves_total_value_when_quantities_differ(self):
 		doc = frappe.new_doc("SD YRP Item Conversion")

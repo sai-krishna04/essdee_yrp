@@ -147,6 +147,9 @@ class TestPurchaseWorker1Reports(TestCase):
 				uom TEXT, rate REAL, tax TEXT, discount_percentage REAL, delivery_location TEXT,
 				schedule_date TEXT, lot TEXT, comments TEXT
 			);
+			CREATE TABLE `tabSD YRP Purchase Order Production Order` (
+				parent TEXT, parenttype TEXT, parentfield TEXT, idx INT, production_order TEXT, item_name TEXT
+			);
 		""")
 		cases = [
 			("PO-ordered", "To Receive", "Ordered", "Open", 1),
@@ -196,6 +199,26 @@ class TestPurchaseWorker1Reports(TestCase):
 				self.assertTrue(
 					all((row.qty, row.delivered_qty, row.pending_qty) == (10, 3, 6) for row in rows)
 				)
+
+	def test_purchase_ppo_shows_header_production_orders_on_every_item_row(self):
+		self.purchase_order_tables()
+		self.db.execute(
+			"INSERT INTO `tabPurchase Order Item` VALUES ('PO-ordered','Shirt-L',4,4,0,'Nos',2,'5',0,'S-2','2026-09-03','L-2',NULL)"
+		)
+		self.db.executemany(
+			"INSERT INTO `tabSD YRP Purchase Order Production Order` VALUES (?,?,?,?,?,?)",
+			[
+				("PO-ordered", "Purchase Order", "production_orders", 2, "PPO-2", None),
+				("PO-ordered", "Purchase Order", "production_orders", 1, "PPO-1", "Boxer Trunks"),
+				("PO-partial", "Purchase Order", "other_table", 1, "PPO-9", "Ignored"),
+			],
+		)
+		columns, rows = report("purchase_order_itemwise").execute({})
+		self.assertIn({"fieldname": "ppo", "label": "PPO", "fieldtype": "Data", "width": 250}, columns)
+		ppo_by_po = {(row.name, row.item_variant): row.ppo for row in rows}
+		self.assertEqual(ppo_by_po[("PO-ordered", "Shirt-M")], "PPO-1 - Boxer Trunks, PPO-2")
+		self.assertEqual(ppo_by_po[("PO-ordered", "Shirt-L")], "PPO-1 - Boxer Trunks, PPO-2")
+		self.assertIsNone(ppo_by_po[("PO-partial", "Shirt-M")])
 
 	def test_purchase_closed_filter_accepts_mrp_and_erp_labels(self):
 		self.purchase_order_tables()

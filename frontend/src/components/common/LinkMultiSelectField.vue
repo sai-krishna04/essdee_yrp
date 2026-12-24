@@ -44,6 +44,7 @@ const props = defineProps({
 	invalid: { type: Boolean, default: false },
 	allowVariants: { type: Boolean, default: false },
 	applySupplierPreference: { type: Boolean, default: false },
+	searchHandler: { type: Function, default: null },
 	pageLength: { type: Number, default: 20 },
 	delay: { type: Number, default: 300 },
 })
@@ -89,7 +90,9 @@ async function search(text = "") {
 		}
 		const filters = applySupplierPreferenceFilters(props.filters, preferenceMeta)
 		const rows = filterSupplierPreferenceRows(
-			await searchLink(props.doctype, text, filters, props.pageLength, true, { allowVariants }),
+			props.searchHandler
+				? await props.searchHandler(text)
+				: await searchLink(props.doctype, text, filters, props.pageLength, true, { allowVariants }),
 			preferenceMeta,
 		)
 		if (request !== sequence) return

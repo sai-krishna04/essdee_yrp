@@ -11,10 +11,11 @@ from __future__ import annotations
 import frappe
 from frappe import _
 from frappe.utils import flt
-from yrp.stock.save_stock_items import group_items_for_ui
 from yrp.utils import get_variant_attr_details
 
+from essdee_yrp.secondary_uom.editor import group_correction_items_for_ui, group_items_for_ui
 from essdee_yrp.work_order_correction import can_create_correction
+from essdee_yrp.work_order_material_receipt import can_create_material_receipt
 
 
 def _processes(process_name: str | None) -> list[str]:
@@ -91,6 +92,12 @@ def get_work_order_action_context(work_order: str) -> dict:
 		),
 		"can_recalculate_deliverables": bool(can_write and _can_recalculate_deliverables(doc, processes, ipd)),
 		"can_make_material_issue": is_open and _can_create("YRP Stock Entry"),
+		"can_create_material_receipt": is_open and can_create_material_receipt(),
+		"can_create_material_request": bool(
+			doc.docstatus in (0, 1)
+			and doc.get("open_status") != "Close"
+			and _can_create("SD YRP Material Request")
+		),
 		"material_issue_warehouse": material_issue_warehouse,
 		"can_make_cutting_plan": is_open and is_cutting and _can_create("SD YRP Cutting Plan"),
 		"can_make_delivery_challan": is_open and _can_create("YRP Delivery Challan"),
@@ -126,6 +133,41 @@ def _enable_zero_pending_excess_in_editor(item_details):
 	return item_details
 
 
+def _stamp_deliverable_fabric_types(rows, work_order):
+	by_name = {
+		row.name: row.get("fabric_type") or ""
+		for row in work_order.get("deliverables") or []
+		if row.get("name") and row.get("fabric_type")
+	}
+	if not by_name:
+		return
+	for row in rows or []:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft:
+			row["fabric_type"] = ft
+
+
+def _stamp_correction_deliverable_fabric_types(rows):
+	if not rows or not frappe.db.has_column("YRP Work Order Deliverables", "fabric_type"):
+		return
+	ref_names = sorted({row.get("ref_docname") for row in rows if row.get("ref_docname")})
+	if not ref_names:
+		return
+	by_name = {
+		row.name: row.fabric_type
+		for row in frappe.get_all(
+			"YRP Work Order Deliverables",
+			filters={"name": ["in", ref_names]},
+			fields=["name", "fabric_type"],
+		)
+		if row.get("fabric_type")
+	}
+	for row in rows:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft:
+			row["fabric_type"] = ft
+
+
 @frappe.whitelist()
 def get_delivery_challan_defaults(
 	work_order: str,
@@ -145,7 +187,14 @@ def get_delivery_challan_defaults(
 		posting_date=posting_date,
 		posting_time=posting_time,
 	)
-	defaults["item_details"] = _enable_zero_pending_excess_in_editor(defaults.get("item_details") or [])
+	_stamp_deliverable_fabric_types(defaults.get("items") or [], doc)
+	_stamp_correction_deliverable_fabric_types(defaults.get("correction_items") or [])
+	defaults["item_details"] = _enable_zero_pending_excess_in_editor(
+		group_items_for_ui(defaults.get("items") or [], "YRP Delivery Challan")
+	)
+	defaults["correction_item_details"] = group_correction_items_for_ui(
+		defaults.get("correction_items") or [], "YRP Delivery Challan"
+	)
 	defaults.update(
 		{
 			"work_order": doc.name,
@@ -187,8 +236,13 @@ def get_goods_received_note_defaults(work_order: str, delivery_challan: str | No
 		or not row.get("received_type")
 		or row.get("received_type") == default_received_type
 	]
+	from essdee_yrp.secondary_uom.grn import get_sent_secondary_uoms, limit_item_details
+
 	defaults["items"] = items
-	defaults["item_details"] = group_items_for_ui(items, "YRP Goods Received Note")
+	defaults["item_details"] = limit_item_details(
+		group_items_for_ui(items, "YRP Goods Received Note"),
+		get_sent_secondary_uoms(doc.name, delivery_challan),
+	)
 	defaults.update(
 		{
 			"against": "YRP Work Order",

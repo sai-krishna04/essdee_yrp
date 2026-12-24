@@ -41,7 +41,7 @@ const normaliseAction = (action) => action.split(/\s+/).filter(Boolean).join(" "
 
 const SERIAL_KEY = "cutting_priority"
 
-/** Sheet columns: Serial No (the cutting priority), Lot facts, the cutting allocation, then Planned / Rescheduled / Actual / Diff per action in `steps` order (Finishing GRN Qty before Ironing and Packing, Dispatched Qty before Dispatch), then Status (the delivery plan stage) and T&A Status.
+/** Sheet columns: Serial No (the cutting priority) locked (always first and frozen), the Lot facts, the cutting allocation, then Planned / Rescheduled / Actual / Diff per action in `steps` order (Finishing GRN Qty before Ironing and Packing, Dispatched Qty before Dispatch), then Status (the delivery plan stage) and T&A Status.
  * A `pendingQty` tab shows the not yet dispatched qty as Pending Qty. */
 export function getSheetColumns(steps, tab = {}) {
 	const stepColumns = steps.flatMap(({ action }, index) => {
@@ -50,7 +50,7 @@ export function getSheetColumns(steps, tab = {}) {
 		return quantity ? [quantity, ...parts] : parts
 	})
 	const lead = tab.pendingQty ? LEAD_COLUMNS.map((column) => (column.key === "qty" ? { ...column, label: "Pending Qty", source: "pending_qty" } : column)) : LEAD_COLUMNS
-	const serial = CUTTING_COLUMNS.filter((column) => column.key === SERIAL_KEY)
+	const serial = CUTTING_COLUMNS.filter((column) => column.key === SERIAL_KEY).map((column) => ({ ...column, locked: true }))
 	const cutting = CUTTING_COLUMNS.filter((column) => column.key !== SERIAL_KEY)
 	return [...serial, ...lead, ...cutting, ...stepColumns, ...TAIL_COLUMNS]
 }

@@ -120,6 +120,12 @@ def create_or_update_item(fg_item):
 	fg_item.check_permission("write")
 	if not fg_item.template:
 		frappe.throw(_("Set an FG Item Master Template."))
+	if not fg_item.size_range:
+		frappe.throw(_("Please set Size Range."))
+	if cint(fg_item.pcs_per_box) <= 0:
+		frappe.throw(_("Pieces Per Box must be greater than zero."))
+	if cint(fg_item.box_per_carton) <= 0:
+		frappe.throw(_("Box Per Carton must be greater than zero."))
 
 	if fg_item.item:
 		item = frappe.get_doc("Item", fg_item.item)
@@ -138,6 +144,14 @@ def create_or_update_item(fg_item):
 	item.is_sales_item = 1
 	if item.meta.get_field("product_category"):
 		item.product_category = fg_item.product_category
+	if item.meta.get_field("custom_size_range"):
+		item.custom_size_range = fg_item.size_range
+	if item.meta.get_field("custom_pieces_per_box"):
+		item.custom_pieces_per_box = cint(fg_item.pcs_per_box)
+	if item.meta.get_field("custom_box_per_carton"):
+		item.custom_box_per_carton = cint(fg_item.box_per_carton)
+	if item.meta.get_field("custom_pieces_per_carton"):
+		item.custom_pieces_per_carton = cint(fg_item.pcs_per_box) * cint(fg_item.box_per_carton)
 
 	_ensure_size_mapping(item, fg_item.sizes)
 	_ensure_box_conversion(item, fg_item.pcs_per_box)
@@ -156,13 +170,22 @@ def create_item(fg_item):
 	item.item_group = "Products"
 	item.gst_hsn_code = fg_item.hsn
 	item.stock_uom = template.default_unit_of_measure
-	item.secondary_unit_of_measure = template.secondary_unit_of_measure
 	item.primary_attribute = template.primary_attribute
 	item.dependent_attribute = template.dependent_attribute
 	item.dependent_attribute_mapping = template.dependent_attribute_mapping
 	item.has_variants = bool(template.attributes)
 	for row in template.uom_conversion_details:
 		item.append("uoms", {"uom": row.uom, "conversion_factor": row.conversion_factor})
+	for row in template.secondary_uoms:
+		item.append(
+			"secondary_uoms",
+			{
+				"stage": row.stage,
+				"uom": row.uom,
+				"is_default": row.is_default,
+				"is_mandatory": row.is_mandatory,
+			},
+		)
 	for row in template.attributes:
 		item.append("attributes", {"attribute": row.attribute, "mapping": row.mapping})
 	for row in template.additional_parameters:
@@ -222,13 +245,24 @@ def _create_size_variants(item, sizes):
 		)
 		if not dependent_value:
 			frappe.throw(_("Item {0} has no dependent stage mapped only to Size.").format(item.name))
+	packaging = _variant_packaging_values(item)
 	for row in sizes:
 		if not _attribute_value(row.attribute_value):
 			continue
 		attributes = {"Size": _attribute_value(row.attribute_value)}
 		if dependent_value:
 			attributes[item.dependent_attribute] = dependent_value
-		get_or_create_variant(item.name, attributes)
+		variant_name = get_or_create_variant(item.name, attributes)
+		if variant_name and packaging:
+			frappe.db.set_value("Item", variant_name, packaging, update_modified=False)
+
+
+def _variant_packaging_values(item):
+	values = {}
+	for field in ("custom_pieces_per_box", "custom_box_per_carton", "custom_pieces_per_carton"):
+		if item.meta.get_field(field):
+			values[field] = cint(item.get(field))
+	return values
 
 
 FGItemMaster = SDYRPFGItemMaster

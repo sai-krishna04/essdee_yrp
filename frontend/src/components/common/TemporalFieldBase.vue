@@ -11,6 +11,7 @@
 			<span v-if="required || labelParts.required" class="erp-required-mark" aria-hidden="true">*</span>
 		</label>
 		<DatePicker
+			ref="pickerRef"
 			:input-id="resolvedInputId"
 			:model-value="pickerValue"
 			:selection-mode="selectionMode"
@@ -38,8 +39,10 @@
 			panel-class="erp-date-time-panel"
 			:pt="pickerPt"
 			@update:model-value="updateValue"
+			@input="onInput"
 			@blur="onBlur"
 			@keydown="onKeydown"
+			@show="onShow"
 		/>
 		<small v-if="helpText" :id="helpId" class="erp-date-time-field__help">{{ helpText }}</small>
 		<small v-if="error" :id="errorId" class="erp-date-time-field__error" role="alert">{{ error }}</small>
@@ -48,9 +51,9 @@
 
 <script setup>
 import DatePicker from "primevue/datepicker"
-import { computed, useId } from "vue"
+import { computed, ref, useId } from "vue"
 
-import { parseTypedDate } from "../../utils/dateFormat.js"
+import { parseTypedDate, parseTypedDatetime } from "../../utils/dateFormat.js"
 
 const props = defineProps({
 	modelValue: { type: [String, Date, Array], default: "" },
@@ -85,6 +88,8 @@ const props = defineProps({
 	showOnFocus: { type: Boolean, default: true },
 	showSeconds: { type: Boolean, default: true },
 	manualInput: { type: Boolean, default: true },
+	typedTime: { type: Boolean, default: false },
+	defaultTime: { type: String, default: "" },
 	fluid: { type: Boolean, default: true },
 	minDate: { type: Date, default: undefined },
 	maxDate: { type: Date, default: undefined },
@@ -107,7 +112,8 @@ const describedBy = computed(() => [
 	props.error ? errorId.value : "",
 ].filter(Boolean).join(" ") || undefined)
 const dateFormat = computed(() => "dd-mm-yy")
-const allowsManualInput = computed(() => props.manualInput && props.mode === "date")
+const allowsManualInput = computed(() => props.manualInput && (props.mode === "date" || props.typedTime))
+const pickerRef = ref(null)
 const pickerActionLabel = computed(() => {
 	if (props.mode === "datetime") return "Choose date and time"
 	return "Choose date"
@@ -130,7 +136,8 @@ const pickerPt = computed(() => ({
 const resolvedPlaceholder = computed(() => {
 	if (props.placeholder) return props.placeholder
 	if (props.selectionMode === "range") return "DD-MM-YYYY - DD-MM-YYYY"
-	return props.mode === "datetime" ? "DD-MM-YYYY HH:MM:SS" : "DD-MM-YYYY"
+	if (props.mode !== "datetime") return "DD-MM-YYYY"
+	return props.showSeconds ? "DD-MM-YYYY HH:MM:SS" : "DD-MM-YYYY HH:MM"
 })
 const pickerValue = computed(() => mapValue(props.modelValue, parseValue))
 
@@ -140,17 +147,35 @@ function updateValue(value) {
 	emit("change", nextValue ?? "")
 }
 
-/** Typed DD/MM/YYYY, DD.MM.YYYY or 2-digit-year dates that the picker's own dd-mm-yy parser rejects. */
+/** Typed DD/MM/YYYY, DD.MM.YYYY or 2-digit-year dates (plus HH:mm in datetime mode) the picker's own parser rejects. */
 function commitTypedDate(text) {
 	if (!allowsManualInput.value || props.selectionMode !== "single") return
-	const typed = parseTypedDate(text)
+	const typed = props.mode === "datetime" ? parseTypedDatetime(text, props.defaultTime) : parseTypedDate(text)
 	if (!typed || pickerValue.value?.getTime() === typed.getTime()) return
 	updateValue(typed)
 }
 
+/** Text as typed; a re-render while the picker panel closes (Tab, outside click) can wipe the input before blur. */
+let typedText = ""
+
+function onInput(event) {
+	typedText = event?.target?.value ?? ""
+}
+
 function onBlur(event) {
-	commitTypedDate(event?.value)
+	commitTypedDate(typedText || event?.value)
+	typedText = ""
 	emit("blur", event)
+}
+
+/** An empty datetime picker starts its time spinner at `defaultTime` instead of the current clock time. */
+function onShow() {
+	const picker = pickerRef.value
+	const time = props.defaultTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+	if (!picker || !time || props.mode !== "datetime" || pickerValue.value) return
+	picker.currentHour = Number(time[1])
+	picker.currentMinute = Number(time[2])
+	picker.currentSecond = Number(time[3] || 0)
 }
 
 function onKeydown(event) {

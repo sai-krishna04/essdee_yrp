@@ -17,9 +17,8 @@ def onload(doc, method=None):
 	if not doc.get("production_detail"):
 		return
 
-	from yrp.stock.save_stock_items import group_items_for_ui
-
 	from essdee_yrp.item_matrix import normalize_item_matrix_row_indexes
+	from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 	doc.set_onload(
 		"deliverable_details",
@@ -85,8 +84,9 @@ def validate_fabric_execution_immutable(doc):
 
 
 def _fabric_execution_snapshot(doc):
-	from essdee_yrp.cloth_execution import get_row_execution_parameters
 	from yrp.stock.dimensions import get_dimension_fieldnames
+
+	from essdee_yrp.cloth_execution import get_row_execution_parameters
 
 	managed = any(
 		get_row_execution_parameters(row).get("fabric_execution_key")
@@ -102,21 +102,25 @@ def _fabric_execution_snapshot(doc):
 			"is_calculated",
 			"received_type",
 			"set_combination",
+			"fabric_type",
 			"fabric_reference_variant",
 			"fabric_reference_allocations",
 			"additional_parameters",
 			"source_grn",
 			"source_grn_item",
-		) + dimension_fields,
+			*dimension_fields,
+		),
 		"receivables": (
 			"item_variant",
 			"qty",
 			"uom",
 			"set_combination",
+			"fabric_type",
 			"fabric_reference_variant",
 			"fabric_reference_allocations",
 			"additional_parameters",
-		) + dimension_fields,
+			*dimension_fields,
+		),
 	}
 	rows = []
 	if managed:

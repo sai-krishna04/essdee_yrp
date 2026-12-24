@@ -4,7 +4,6 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 from yrp.stock.dimensions import apply_dimension_defaults
-from yrp.stock.save_stock_items import group_items_for_ui
 from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	_apply_dimension_values_to_rows,
 	_find_matching_receivable,
@@ -12,6 +11,8 @@ from yrp.yrp.doctype.yrp_goods_received_note.yrp_goods_received_note import (
 	_get_received_type_options,
 	get_work_order_defaults,
 )
+
+from essdee_yrp.secondary_uom.editor import group_items_for_ui
 
 
 @frappe.whitelist()
@@ -53,6 +54,8 @@ def get_receivable_rows(wo, existing_rows=None):
 				rate=source.cost,
 				lot=wo.get("lot"),
 			)
+			if source.get("fabric_type"):
+				row.fabric_type = source.get("fabric_type")
 			if received_type:
 				row.received_type = received_type
 			rows.append(row)

@@ -6,8 +6,8 @@ from essdee_yrp.time_and_action.create import create_time_and_action
 from essdee_yrp.time_and_action.lot_progress import (
 	WAITING_FOR_CUTTING,
 	WAITING_FOR_IRONING,
+	WAITING_FOR_SEWING,
 	LotProgress,
-	is_pending_from,
 )
 from essdee_yrp.time_and_action.test_rules import DEPENDENCIES, STEPS, set_window
 from essdee_yrp.time_and_action.testing import (
@@ -19,12 +19,6 @@ from essdee_yrp.time_and_action.testing import (
 	use_company_holidays,
 )
 
-FLOW = ("Fabric receiving", "CUTTING", "SEWING", "IRONNING AND PACKING", "DISPATCH")
-
-
-def steps(done=()):
-	return {action: {"actual": "2026-11-09" if action in done else None} for action in FLOW}
-
 
 def insert(doctype, **values):
 	doc = frappe.get_doc({"doctype": doctype, **values})
@@ -34,7 +28,7 @@ def insert(doctype, **values):
 
 
 class TestLotProgress(TimeAndActionTestCase):
-	"""Waiting for Ironing, Waiting for Cutting and the Finishing Plan GRN / dispatched pieces of a Lot."""
+	"""Waiting for Ironing / Sewing / Cutting and the Finishing Plan GRN / dispatched pieces of a Lot."""
 
 	def setUp(self):
 		self.lot = make_lot()
@@ -82,9 +76,11 @@ class TestLotProgress(TimeAndActionTestCase):
 		insert("YRP Delivery Challan", work_order=packing, docstatus=1)
 		self.assertFalse(self.progress().is_waiting_for_ironing(self.lot))
 
-	def test_waiting_for_cutting_needs_a_work_order_without_a_cutting_plan(self):
+	def test_waiting_for_cutting_needs_a_cutting_work_order_without_a_cutting_plan(self):
 		self.assertFalse(self.progress().is_waiting_for_cutting(self.lot))
 		self.add_work_order("Knitting")
+		self.assertFalse(self.progress().is_waiting_for_cutting(self.lot))
+		self.add_work_order("Cutting")
 		self.assertTrue(self.progress().is_waiting_for_cutting(self.lot))
 		add_cutting_plan(self.lot, "Planned")
 		self.assertTrue(self.progress().is_waiting_for_cutting(self.lot))
@@ -109,24 +105,110 @@ class TestLotProgress(TimeAndActionTestCase):
 		add_cutting_plan(self.lot, "Planned")
 		self.assertFalse(self.progress().is_waiting_for_cutting(self.lot))
 
-	def test_status_applies_only_until_its_action_or_a_later_one_is_dated(self):
+	def test_status_from_dates_and_quantities(self):
 		progress = self.progress()
 		progress.is_waiting_for_ironing = lambda lot: True
-		self.assertEqual(progress.get_status(self.lot, steps(FLOW[:3]), "In ironing"), WAITING_FOR_IRONING)
-		self.assertEqual(
-			progress.get_status(self.lot, steps(FLOW[:4]), "Ready for dispatch"), "Ready for dispatch"
-		)
-		self.assertEqual(progress.get_status(self.lot, steps(("DISPATCH",)), "Dispatched"), "Dispatched")
+		self.assertEqual(progress.get_status(self.lot, "In ironing"), WAITING_FOR_IRONING)
+		self.assertEqual(progress.get_status(self.lot, "Dispatched"), "Dispatched")
+		progress.finishing_delivered_lots = {self.lot}
+		self.assertEqual(progress.get_status(self.lot, "Ready for dispatch"), "Ready for dispatch")
+		progress.finishing_delivered_lots = set()
 		progress.is_waiting_for_ironing = lambda lot: False
 		progress.is_waiting_for_cutting = lambda lot: True
-		self.assertEqual(progress.get_status(self.lot, steps(), "Fabric not received"), WAITING_FOR_CUTTING)
-		self.assertEqual(progress.get_status(self.lot, steps(FLOW[:2]), "In sewing"), "In sewing")
+		self.assertEqual(progress.get_status(self.lot, "In cutting"), WAITING_FOR_CUTTING)
+		self.assertEqual(progress.get_status(self.lot, "Fabric not received"), "Fabric not received")
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
 		progress.is_waiting_for_cutting = lambda lot: False
-		self.assertEqual(progress.get_status(self.lot, steps(), "Fabric not received"), "Fabric not received")
+		self.assertEqual(progress.get_status(self.lot, "In cutting"), "In cutting")
+		self.assertEqual(progress.get_status(self.lot, "Fabric not received"), "Fabric not received")
 
-	def test_pending_from_needs_the_action_on_the_time_and_action(self):
-		self.assertTrue(is_pending_from(steps(FLOW[:1]), "cutting"))
-		self.assertFalse(is_pending_from({"SEWING": {"actual": None}}, "cutting"))
+	def test_dated_cutting_with_only_a_cutting_work_order_stays_in_cutting(self):
+		self.add_work_order("Cutting")
+		plan = add_cutting_plan(self.lot, "Cutting In Progress")
+		insert("SD YRP Cutting LaySheet", cutting_plan=plan, lot=self.lot, status="Started")
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.assertEqual(self.progress().get_status(self.lot, "In ironing"), "In cutting")
+
+	def test_dated_cutting_never_goes_back_to_waiting_for_cutting(self):
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.add_work_order("Cutting")
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.assertEqual(self.progress().get_status(self.lot, "In ironing"), "In cutting")
+
+	def test_fabric_work_orders_alone_keep_the_fabric_stage(self):
+		self.add_work_order("Knitting")
+		self.add_work_order("Washing")
+		self.assertEqual(self.progress().get_status(self.lot, "Fabric not received"), "Fabric not received")
+		self.assertEqual(self.progress().get_status(self.lot, "In cutting"), "In cutting")
+		self.add_work_order("Cutting")
+		self.assertEqual(self.progress().get_status(self.lot, "Fabric not received"), "Fabric not received")
+
+	def test_a_sewing_work_order_allows_in_sewing(self):
+		self.add_work_order("Cutting")
+		self.add_sewing(0)
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.assertEqual(self.progress().get_status(self.lot, "In ironing"), "In sewing")
+
+	def test_pieces_sent_to_sewing_move_an_undated_cutting_to_sewing(self):
+		self.add_work_order("Cutting")
+		self.assertEqual(self.progress().get_status(self.lot, "In cutting"), WAITING_FOR_CUTTING)
+		self.add_sewing(10)
+		self.assertEqual(self.progress().get_status(self.lot, "In cutting"), "In sewing")
+
+	def test_dated_sewing_waits_for_sewing_until_pieces_go_to_sewing(self):
+		self.add_work_order("Cutting")
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.add_work_order("Printing")
+		progress = self.progress()
+		progress.embellishment_processes = {"Printing"}
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.add_sewing(0)
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.add_sewing(10)
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), "In sewing")
+
+	def test_waiting_for_ironing_stays_ahead_of_waiting_for_sewing(self):
+		self.add_sewing(95)
+		self.assertEqual(self.progress().get_status(self.lot, "In sewing"), WAITING_FOR_IRONING)
+
+	def test_ironing_onward_needs_a_delivery_challan_to_the_packing_work_order(self):
+		self.add_sewing(95)
+		packing = self.add_work_order("Ironing and Packing", includes_packing=1)
+		self.assertEqual(self.progress().get_status(self.lot, "Ready for dispatch"), WAITING_FOR_IRONING)
+		insert("YRP Delivery Challan", work_order=packing, docstatus=1)
+		self.assertEqual(self.progress().get_status(self.lot, "Ready for dispatch"), "Ready for dispatch")
+		self.assertEqual(self.progress().get_status(self.lot, "In cutting"), "In ironing")
+
+	def test_an_embellishment_work_order_without_sewing_is_in_embellishment(self):
+		self.add_work_order("Cutting")
+		self.add_work_order("Printing")
+		progress = self.progress()
+		progress.embellishment_processes = {"Printing"}
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+		self.assertEqual(progress.get_status(self.lot, "Fabric not received"), "In embellishment")
+		self.assertEqual(progress.get_status(self.lot, "In cutting"), "In embellishment")
+		self.add_sewing(0)
+		progress = self.progress()
+		progress.embellishment_processes = {"Printing"}
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), WAITING_FOR_SEWING)
+
+	def test_later_progress_wins_over_an_embellishment_work_order(self):
+		self.add_work_order("Printing")
+		progress = self.progress()
+		progress.embellishment_processes = {"Printing"}
+		progress.dispatched_pieces = {self.lot: 10}
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), "In ironing")
+		packing = self.add_work_order("Ironing and Packing", includes_packing=1)
+		insert("YRP Delivery Challan", work_order=packing, docstatus=1)
+		progress = self.progress()
+		progress.embellishment_processes = {"Printing"}
+		self.assertEqual(progress.get_status(self.lot, "In sewing"), "In ironing")
+
+	def test_embellishment_processes_follow_the_emblishment_action(self):
+		process = frappe.db.get_value("SD YRP Action", {"name": ["like", "%EMBLISHMENT%"]}, "process_name")
+		if not process:
+			self.skipTest("No EMBLISHMENT action with a process on this site")
+		self.assertIn(process, self.progress().embellishment_processes)
 
 	def add_finishing_plan(self, packed_boxes, dispatches):
 		doc = frappe.new_doc("SD YRP Finishing Plan")

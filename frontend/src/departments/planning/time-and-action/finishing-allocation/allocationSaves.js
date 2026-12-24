@@ -1,7 +1,12 @@
 import { clearedSplitRow, rowPayload } from "./finishingAllocation.js"
 
-const EDITABLE = ["lot", "quantity", "target", "accessory_details", "remarks"]
-const pick = (row) => Object.fromEntries(EDITABLE.map((field) => [field, row[field]]))
+const EDITABLE = ["lot", "production_order", "quantity", "target", "accessory_details", "remarks"]
+/** The user's fields of a row: editable values and the Start flag, plus the date when it was typed. */
+const pick = (row) => ({
+	...Object.fromEntries(EDITABLE.map((field) => [field, row[field]])),
+	is_start_auto: row.is_start_auto,
+	...(row.is_start_auto === false ? { start_date: row.start_date } : {}),
+})
 
 /**
  * Saves of the Finishing Allocation units: edits save after `delay` ms; a cleared Split Qty saves as a merge back.

@@ -229,6 +229,12 @@ def get_rework_items(
 	return data
 
 
+def get_rework_print_series(data) -> list:
+	"""Series a GRN rework print shows: the one asked for in `?rework=`, else every series of the GRN."""
+	chosen = frappe.form_dict.get("rework")
+	return [chosen] if chosen in data["report_detail"] else list(data["report_detail"])
+
+
 def get_rework_filters(lot, item, grn_number, from_date, to_date):
 	"""Rework Item filters; None when the GRN date range matches no GRN."""
 	filters = [
@@ -546,7 +552,7 @@ def update_rejected_quantity(rejection_data, completed=0, lot=None):
 @frappe.whitelist()
 def revert_reworked_item(docname):
 	"""Cancel every Received Type conversion of this Rework Item and reopen its rows."""
-	from yrp.stock.stock_ledger import make_sl_entries
+	from essdee_yrp.secondary_uom.ledger import make_sl_entries
 
 	parent = frappe.get_doc("SD YRP GRN Rework Item", docname, for_update=True)
 	parent.check_permission("write")
@@ -583,8 +589,9 @@ def get_conversion_entries(docname):
 
 def _post_conversions(parent, conversions):
 	from yrp.stock.dimensions import get_dimension_fieldnames
-	from yrp.stock.stock_ledger import make_sl_entries
 	from yrp.stock.utils import get_last_sle_rate, get_stock_balance
+
+	from essdee_yrp.secondary_uom.ledger import make_sl_entries
 
 	entries = []
 	for sequence, (row, target_type, qty) in enumerate(conversions, start=1):

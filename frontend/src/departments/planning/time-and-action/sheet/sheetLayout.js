@@ -46,24 +46,27 @@ export const resetColumns = (layout) => ({ ...emptySheetLayout(), filters: layou
 
 export const hasSavedSheetState = (layout) => isLayoutCustomized(layout) || Boolean(filterCount(layout.filters) || layout.sorts.length || layout.showCompleted)
 
-export const isColumnVisible = (column, layout) => layout.visibility[column.key] ?? !column.defaultHidden
+/** A `locked` column is always shown, frozen and first, in its definition order. */
+export const isColumnVisible = (column, layout) => Boolean(column.locked) || (layout.visibility[column.key] ?? !column.defaultHidden)
 
-/** Every column in the saved order, hidden ones included. */
+export const isColumnFrozen = (column, layout) => Boolean(column.locked) || layout.frozen.includes(column.key)
+
+/** Every column in the saved order, hidden ones included; locked columns first. */
 export function orderedColumns(columns, layout) {
-	return orderColumns(columns, layout.order, { labelOf: (column) => column.key })
+	const ordered = orderColumns(columns, layout.order, { labelOf: (column) => column.key })
+	return [...columns.filter((column) => column.locked), ...ordered.filter((column) => !column.locked)]
 }
 
 /** Visible columns to render at their resized widths, never below their `minWidth` (headerMinWidth): frozen ones first, each flagged `frozen`, the last of them `lastFrozen`. */
 export function arrangeColumns(columns, layout) {
-	const frozen = new Set(layout.frozen)
 	const visible = orderedColumns(columns, layout)
 		.filter((column) => isColumnVisible(column, layout))
 		.map((column) => {
 			const minWidth = headerMinWidth(column)
 			return { ...column, minWidth, width: Math.max(minWidth, layout.widths[column.key] ?? column.width) }
 		})
-	const pinned = visible.filter((column) => frozen.has(column.key))
-	const rest = visible.filter((column) => !frozen.has(column.key))
+	const pinned = visible.filter((column) => isColumnFrozen(column, layout))
+	const rest = visible.filter((column) => !isColumnFrozen(column, layout))
 	return [
 		...pinned.map((column, index) => ({ ...column, frozen: true, lastFrozen: index === pinned.length - 1 })),
 		...rest.map((column) => ({ ...column, frozen: false, lastFrozen: false })),
@@ -86,7 +89,7 @@ export function frozenOffsets(arranged) {
 export function moveColumn(columns, layout, key, targetKey) {
 	const order = orderedColumns(columns, layout).map((column) => column.key)
 	const target = order.indexOf(targetKey)
-	if (key === targetKey || target < 0) return layout
+	if (key === targetKey || target < 0 || columns.find((column) => column.key === key)?.locked) return layout
 	return { ...layout, order: moveColumnLabel(order, key, target) }
 }
 

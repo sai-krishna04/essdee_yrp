@@ -211,7 +211,7 @@ const moreActionItems = computed(() => {
 const hasActions = computed(() => moreActionItems.value.some((item) => !item.separator))
 
 const planActions = {
-	generate: ["get_cloth1", "cutting_plan", "Cloth details generated."],
+	generate: ["get_cloth1", "cutting_plan", "Colours, quantities and cloth details refreshed from the Lot."],
 	fetch: ["fetch_received_cloth", "docname", "Received cloth refreshed."],
 	calculate: ["calculate_laysheets", "cutting_plan", ""],
 }
@@ -232,8 +232,10 @@ async function runPlanAction(action) {
 	try {
 		if (action === "calculate") await laysheetJob.run(() => callMethod(planMethod(method), args))
 		else {
-			await callMethod(planMethod(method), args)
-			showFeedback(success)
+			const result = await callMethod(planMethod(method), args)
+			const keptColours = result?.kept_colours || []
+			if (keptColours.length) showFeedback(`${success} Kept ${keptColours.join(", ")}: no longer in the Lot but already on LaySheets.`, "warn")
+			else showFeedback(success)
 			emit("refresh")
 		}
 	} catch (reason) {

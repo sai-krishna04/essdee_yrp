@@ -10,6 +10,7 @@ from yrp.yrp.doctype.yrp_bill_tracking.yrp_bill_tracking import (
 
 from essdee_yrp.api.duplicate import build_duplicate_values
 from essdee_yrp.erp_purchase_invoice import is_same_site_erp_available
+from essdee_yrp.hr import payroll
 from essdee_yrp.overrides.bill_tracking import (
 	CANCEL_APPROVED_STATUS,
 	CANCEL_PENDING_STATUS,
@@ -70,6 +71,7 @@ RECORD_FIELDS = (
 	"purchase_invoice",
 	"erp_purchase_invoice",
 	"assigned_to",
+	"sd_yrp_supplier_bill",
 )
 PERMISSION_TYPES = ("read", "write", "create", "submit", "cancel", "delete", "print")
 ACTION_LABELS = {
@@ -82,6 +84,7 @@ ACTION_LABELS = {
 	"create_erp_purchase_invoice": _("Create ERP Purchase Invoice"),
 	"show_purchase_invoice": _("Show YRP Purchase Invoice"),
 	"show_erp_purchase_invoice": _("Show ERP Purchase Invoice"),
+	"upload_supplier_bill": _("Upload Supplier Bill"),
 	"edit": _("Edit"),
 	"submit": _("Submit"),
 	"delete": _("Delete"),
@@ -106,10 +109,16 @@ def get_capabilities() -> dict:
 				"can_read": bool(frappe.has_permission("YRP Bill Tracking", ptype="read")),
 				"can_create": bool(frappe.has_permission("YRP Bill Tracking", ptype="create")),
 			},
+			"payroll_process": get_payroll_capability(),
 			"reports": {"label": _("Reports"), "can_read": bool(reports)},
 		},
 		"reports": reports,
 	}
+
+
+def get_payroll_capability() -> dict:
+	"""Payroll Process runs on the HR site; see essdee_yrp.hr.payroll."""
+	return payroll.get_capability()
 
 
 def _readable_fieldnames(source):
@@ -182,6 +191,7 @@ def bill_tracking_actions(doc, permissions, role_permissions, can_acknowledge) -
 		"create_erp_purchase_invoice": _can_create_erp_purchase_invoice(doc, role_permissions),
 		"show_purchase_invoice": bool(doc.get("purchase_invoice")),
 		"show_erp_purchase_invoice": bool(doc.get("erp_purchase_invoice")),
+		"upload_supplier_bill": docstatus != 2 and permissions.get("can_write"),
 		"edit": docstatus == 0 and permissions.get("can_write"),
 		"submit": docstatus == 0 and permissions.get("can_submit"),
 		"delete": docstatus == 0 and permissions.get("can_delete"),

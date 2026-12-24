@@ -1,6 +1,6 @@
 <template>
 	<div class="lot-tab-stack">
-		<Message v-if="isLocked" severity="warn" :closable="false">Locked: Time &amp; Action exists or the Lot was transferred.</Message>
+		<Message v-if="isLocked" severity="warn" :closable="false">Locked: the Lot was transferred.</Message>
 		<Message v-else-if="productionOrder && hasOrderDetails" severity="secondary" :closable="false">Box quantities are recalculated from Lot Order Details when you save.</Message>
 		<template v-if="itemDetails">
 			<section class="lot-section">

@@ -1,8 +1,10 @@
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import getdate
 
 from essdee_yrp.cutting_allocation import allocation, web
+from essdee_yrp.patches import renumber_open_cutting_queues
 from essdee_yrp.time_and_action.create import create_time_and_action
 from essdee_yrp.time_and_action.sheet import get_time_and_action_sheet
 from essdee_yrp.time_and_action.test_rules import DEPENDENCIES, STEPS, set_window
@@ -10,6 +12,7 @@ from essdee_yrp.time_and_action.testing import (
 	TimeAndActionTestCase,
 	make_lot,
 	make_master,
+	use_allocation_edit_user,
 	use_company_holidays,
 )
 
@@ -21,6 +24,7 @@ COMPUTED = ("planned_cutting_start_date", "planned_cutting_end_date", "planned_c
 class TestCuttingAllocation(TimeAndActionTestCase):
 	def setUp(self):
 		use_company_holidays([], "2025-01-01", "2028-12-31")
+		use_allocation_edit_user()
 		frappe.db.set_single_value(SETTINGS, "cutting_holiday_list", None)
 		for field in ("machine_cutting_work_station", "manual_cutting_work_station"):
 			frappe.db.set_single_value(SETTINGS, field, None)
@@ -159,6 +163,16 @@ class TestCuttingAllocation(TimeAndActionTestCase):
 		with patch.object(web.frappe, "has_permission", return_value=False):
 			self.assertRaises(frappe.PermissionError, self.save, self.first, cutting_priority=1)
 
+	def test_only_the_allocation_edit_user_edits_the_serial_no(self):
+		self.save(self.first, cutting_type="Machine", cutting_priority=1)
+		self.assertTrue(get_time_and_action_sheet()["can_edit_allocation"])
+		for user in ("someone-else@example.com", None):
+			use_allocation_edit_user(user)
+			self.assertFalse(get_time_and_action_sheet()["can_edit_allocation"])
+			self.assertRaises(frappe.PermissionError, self.save, self.first, cutting_priority=2)
+			self.save(self.first, cutting_target=1000)
+		self.assertEqual(frappe.db.get_value(TIME_AND_ACTION, self.first, "cutting_priority"), 1)
+
 	def test_cutting_holiday_list_setting_is_used(self):
 		frappe.db.set_single_value(SETTINGS, "cutting_holiday_list", use_company_holidays(["2026-12-02"]))
 		use_company_holidays([], "2025-01-01", "2028-12-31")
@@ -286,6 +300,14 @@ class TestCuttingAllocation(TimeAndActionTestCase):
 		self.assert_open_serials([rows[1], rows[2]], {rows[0]}, "Manual")
 		self.assertEqual(frappe.db.get_value(TIME_AND_ACTION, rows[0], "cutting_priority"), 1)
 
+	def test_fully_dispatched_machine_rows_are_skipped_on_machine(self):
+		rows = self.make_queue(3)
+		lot = frappe.db.get_value(TIME_AND_ACTION, rows[0], "against_id")
+		with patch.object(allocation.LotProgress, "dispatched_pieces", {lot: 8000}):
+			self.save(rows[2], cutting_priority=2.5)
+		self.assert_open_serials([rows[1], rows[2]], {rows[0]})
+		self.assertEqual(frappe.db.get_value(TIME_AND_ACTION, rows[0], "cutting_priority"), 1)
+
 	def test_typed_zero_goes_first_and_blank_leaves_the_queue(self):
 		rows = self.make_queue(4)
 		self.save(rows[2], cutting_priority=0)
@@ -315,3 +337,58 @@ class TestCuttingAllocation(TimeAndActionTestCase):
 		doc.cutting_priority = 8.5
 		doc.save()
 		self.assert_serials([rows[0], rows[6], *rows[2:6], rows[7], rows[1], rows[8], rows[9]])
+
+	def allocate_three(self):
+		self.allocate_two()
+		third = self.make_time_and_action()
+		self.save(third, cutting_type="Machine", cutting_priority=3, cutting_target=4000)
+		return third
+
+	def test_the_first_open_row_takes_the_start_from_a_closed_one_without_moving_dates(self):
+		third = self.allocate_three()
+		closed_dates = self.stored(self.first)
+		self.close_last_action(self.first)
+		self.save(third, cutting_target=4000)
+		self.assertEqual(self.fixed_starts(), {self.first: "None", self.second: "2026-12-04"})
+		self.assertEqual(self.stored(self.first), closed_dates)
+		self.assertEqual(self.stored(self.second)[1:3], ("2026-12-04", "2026-12-06"))
+		self.assertEqual(self.stored(third)[1], "2026-12-07")
+		self.assertEqual(allocation.get_queue_starts(), {self.second})
+		sheet_rows = {
+			row["name"]: row for row in get_time_and_action_sheet(masters=[self.master.name])["rows"]
+		}
+		self.assertEqual(
+			[sheet_rows[name]["is_cutting_start"] for name in (self.first, self.second, third)],
+			[False, True, False],
+		)
+
+	def test_an_open_row_without_target_does_not_take_the_start(self):
+		third = self.allocate_three()
+		self.close_last_action(self.first)
+		self.save(self.second, cutting_target=0)
+		self.assertEqual(allocation.get_queue_starts(), {third})
+		self.assertEqual(
+			frappe.db.get_value(TIME_AND_ACTION, third, "fixed_cutting_start_date"), getdate("2026-12-04")
+		)
+		self.assertEqual(self.stored(third)[1:3], ("2026-12-04", "2026-12-06"))
+		self.assertEqual(self.stored(self.second), (0.0, "None", "None", "None"))
+
+	def test_a_closed_row_inside_the_queue_still_pushes_the_next_one(self):
+		third = self.allocate_three()
+		frappe.db.set_value(TIME_AND_ACTION, self.second, "cutting_duration", 99)
+		self.close_last_action(self.second)
+		self.save(third, cutting_target=4000)
+		self.assertEqual(self.stored(third)[1], "2026-12-07")
+		self.assertEqual(self.stored(self.second)[0], 99)
+		self.assertEqual(allocation.get_queue_starts(), {self.first})
+
+	def test_renumber_patch_makes_open_queues_one_to_n_and_is_idempotent(self):
+		rows = self.make_queue(4)
+		for name, priority in zip(rows, (4, 9, 12, 13), strict=True):
+			frappe.db.set_value(TIME_AND_ACTION, name, "cutting_priority", priority)
+		self.close_last_action(rows[0])
+		renumber_open_cutting_queues.execute()
+		self.assert_open_serials(rows[1:], {rows[0]})
+		self.assertEqual(frappe.db.get_value(TIME_AND_ACTION, rows[0], "cutting_priority"), 4)
+		renumber_open_cutting_queues.execute()
+		self.assert_open_serials(rows[1:], {rows[0]})

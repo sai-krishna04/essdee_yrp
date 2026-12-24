@@ -10,22 +10,18 @@ from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 
 
 def strip_unselected_cpm_items(doc):
-	"""Keep a CPM transaction limited to the quantities selected in that CPM.
+	"""Drop only generated invalid numeric-zero placeholders on a CPM draft.
 
-	Base Delivery Challan intentionally retains zero rows in an ordinary draft so
-	the operator can edit the complete Work Order matrix later. A CPM draft is
-	different: its allowed scope is already frozen by the submitted movement.
-	Persisting the editor's generated zero-size placeholders also stores numeric
-	zero in Link fields such as ``ref_doctype``, which makes a saved draft fail to
-	reload with ``DocType 0 not found``. Remove only those CPM-only placeholders;
-	ordinary base-YRP Delivery Challans retain their normal behaviour.
+	A CPM draft keeps its CPM-prepared rows locked while also allowing the
+	operator to enter quantities on other Work Order deliverables (such as
+	folding fabric) in the same Delivery Challan. Preserve valid zero-quantity
+	deliverable rows during draft saves and reloads, and drop only generated
+	placeholders with numeric-zero Link fields; base Delivery Challan strips
+	remaining zero rows on submit.
 	"""
 	if not doc.get("cut_panel_movement"):
 		return
-	doc.set(
-		"items",
-		[row for row in (doc.get("items") or []) if flt(row.get("qty") or row.get("delivered_quantity")) > 0],
-	)
+	strip_generated_invalid_zero_placeholders(doc)
 
 
 def strip_generated_invalid_zero_placeholders(doc):
@@ -57,11 +53,25 @@ def strip_generated_invalid_zero_placeholders(doc):
 
 
 class EssdeeDeliveryChallan(DeliveryChallan):
+	def insert(self, *args, **kwargs):
+		from essdee_yrp.delivery_challan_hooks import clear_stale_other_lot_transfer
+
+		clear_stale_other_lot_transfer(self)
+		return super().insert(*args, **kwargs)
+
 	def validate(self):
 		super().validate()
-		from essdee_yrp.delivery_challan_hooks import validate_exact_source_limits
+		from essdee_yrp.delivery_challan_hooks import (
+			validate_exact_source_limits,
+			validate_other_lot_fetch,
+		)
+		from essdee_yrp.fabric_store.documents.material_request import (
+			validate_dc_against_material_request,
+		)
 
 		validate_exact_source_limits(self)
+		validate_other_lot_fetch(self)
+		validate_dc_against_material_request(self)
 
 	def submit(self):
 		from essdee_yrp import delivery_challan_hooks
@@ -90,6 +100,13 @@ class EssdeeDeliveryChallan(DeliveryChallan):
 				frappe.throw(_("Versioned cloth Delivery Challan submit requires the Lot lock."))
 			delivery_challan_hooks.validate_exact_source_limits(self)
 			self._lock_current_work_order()
+		delivery_challan_hooks.validate_other_lot_fetch(self)
+		delivery_challan_hooks.execute_other_lot_transfer(self)
+		from essdee_yrp.fabric_store.documents.material_request import (
+			validate_dc_against_material_request,
+		)
+
+		validate_dc_against_material_request(self)
 		return super().before_submit()
 
 	def before_cancel(self):
@@ -99,7 +116,15 @@ class EssdeeDeliveryChallan(DeliveryChallan):
 			if not self.flags.get("cloth_execution_lot_locked"):
 				frappe.throw(_("Versioned cloth Delivery Challan cancel requires the Lot lock."))
 			self._lock_current_work_order()
+		delivery_challan_hooks.validate_other_lot_transfer_cancel(self)
 		return super().before_cancel()
+
+	def on_cancel(self):
+		from essdee_yrp import delivery_challan_hooks
+
+		result = super().on_cancel()
+		delivery_challan_hooks.cancel_other_lot_transfer(self)
+		return result
 
 	def validate_against_work_order_pending(self):
 		work_order = self.flags.get("cloth_execution_locked_work_order")
@@ -222,7 +247,9 @@ class EssdeeDeliveryChallan(DeliveryChallan):
 		# delivery_challan_hooks.onload regroups a cut-panel DC after the controller.
 		if self.get("cut_panel_movement"):
 			return []
-		return super().get_item_details_for_ui()
+		from essdee_yrp.secondary_uom.editor import group_items_for_ui
+
+		return group_items_for_ui(self.get("items") or [], self.doctype)
 
 	def before_validate(self):
 		super().before_validate()
@@ -231,3 +258,34 @@ class EssdeeDeliveryChallan(DeliveryChallan):
 		# contract after that sync and before persistence.
 		strip_generated_invalid_zero_placeholders(self)
 		strip_unselected_cpm_items(self)
+		_stamp_dc_fabric_types(self)
+
+
+def _stamp_dc_fabric_types(doc):
+	if not frappe.db.has_column("YRP Work Order Deliverables", "fabric_type"):
+		return
+	all_rows = list(doc.get("items") or []) + list(doc.get("correction_items") or [])
+	ref_names = sorted(
+		{
+			row.ref_docname
+			for row in all_rows
+			if row.get("ref_doctype") == "YRP Work Order Deliverables"
+			and row.get("ref_docname")
+			and not row.get("fabric_type")
+		}
+	)
+	if not ref_names:
+		return
+	by_name = {
+		row.name: row.fabric_type
+		for row in frappe.get_all(
+			"YRP Work Order Deliverables",
+			filters={"name": ["in", ref_names]},
+			fields=["name", "fabric_type"],
+		)
+		if row.get("fabric_type")
+	}
+	for row in all_rows:
+		ft = by_name.get(row.get("ref_docname"))
+		if ft and not row.get("fabric_type"):
+			row.fabric_type = ft

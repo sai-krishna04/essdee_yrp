@@ -24,7 +24,7 @@
 				<div class="ta-report__actions">
 					<slot name="actions" :data="data" />
 					<RevertTimeAndActionButton :data="data" @reverted="emit('reverted', $event)" />
-					<RouterLink v-if="data.status === 'In Progress' && data.can_update_dates" v-slot="{ navigate, href }" custom :to="{ name: updateRouteName, query: { lot: lot || undefined, ta: data.name } }">
+					<RouterLink v-if="data.status === 'In Progress' && data.can_update_dates" v-slot="{ navigate, href }" custom :to="{ name: updateRouteName, query: { lot: lot || undefined, ta: data.name, back: route.fullPath } }">
 						<Button as="a" :href="href" label="Update dates" icon="pi pi-calendar" severity="secondary" outlined size="small" @click="navigate" />
 					</RouterLink>
 				</div>
@@ -48,6 +48,7 @@ import Button from "primevue/button"
 import Message from "primevue/message"
 import Skeleton from "primevue/skeleton"
 import { ref, watch } from "vue"
+import { useRoute } from "vue-router"
 
 import { getUpdateData } from "../../../api/timeAndAction.js"
 import { formatDisplayDate } from "../../../utils/dateFormat.js"
@@ -67,6 +68,7 @@ const props = defineProps({
 	updateRouteName: { type: String, default: PLANNING_ROUTES.timeAndActionUpdate },
 })
 const emit = defineEmits(["create", "reverted"])
+const route = useRoute()
 const data = ref(null)
 const loading = ref(false)
 const error = ref("")

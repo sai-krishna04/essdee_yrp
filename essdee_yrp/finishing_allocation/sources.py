@@ -6,9 +6,10 @@ from yrp.attribute_read_context import attribute_read_scope
 
 from essdee_yrp.finishing.box_sticker import get_missing_box_sticker_prices
 from essdee_yrp.lot_pricing import get_explicit_lot_price_map, get_production_order_price_map
+from essdee_yrp.production_order_workflow import get_fg_pieces_per_box
 from essdee_yrp.time_and_action.create import LOT, TIME_AND_ACTION
 from essdee_yrp.time_and_action.cutting_dates import CUTTING_PLAN, is_cutting_completed
-from essdee_yrp.time_and_action.sheet import get_lot_stages
+from essdee_yrp.time_and_action.sheet import get_lot_stages, get_stage
 from essdee_yrp.time_and_action.web import add_progress
 from essdee_yrp.time_and_action.work_order_dates import get_lot_cut_quantities
 
@@ -31,6 +32,7 @@ MRP_UPDATED = "Updated"
 MRP_NOT_UPDATED = "Not updated"
 MRP_NO_PPO = "No PPO"
 NO_TIME_AND_ACTION = "No T&A"
+FINAL_SHEET_STATUSES = ("Dispatched", "Completed")
 
 
 def is_done_status(fp_status) -> bool:
@@ -58,15 +60,87 @@ def get_lot_facts(lots) -> dict:
 		lot_facts.is_done = is_done_status(lot_facts.fp_status)
 		lot_facts.lot_qty = get_lot_qty(lot_facts)
 		lot_facts.status = stages.get(lot_facts.lot, NO_TIME_AND_ACTION)
+		lot_facts.is_open = is_open_lot(lot_facts)
 	return facts
 
 
+def get_row_facts(rows) -> dict:
+	"""{Lot or Production Order: facts} of allocation rows (see get_row_key)."""
+	return {
+		**get_lot_facts([row.lot for row in rows if row.lot]),
+		**get_production_order_facts([row.production_order for row in rows if not row.lot]),
+	}
+
+
+def get_row_key(row) -> str:
+	"""A row's Lot, else its Production Order (a T&A with no Lot yet)."""
+	return row.lot or row.production_order
+
+
+def get_production_order_facts(orders) -> dict:
+	"""{production order: facts} from its newest T&A (an In Progress one first); qty is pieces, the T&A's boxes x the
+	FG Item's pieces per box."""
+	orders = sorted(set(orders))
+	if not orders:
+		return {}
+	rows = frappe.get_all(
+		TIME_AND_ACTION,
+		filters={"against": PRODUCTION_ORDER, "against_id": ["in", orders]},
+		fields=["name", "against_id", "item", "qty", "status"],
+		order_by="creation desc",
+	)
+	add_progress(rows)
+	steps = get_time_and_action_steps([row.name for row in rows])
+	facts = {}
+	for row in sorted(rows, key=lambda row: row.status != "In Progress"):
+		if row.against_id in facts:
+			continue
+		is_open = row.status == "In Progress"
+		facts[row.against_id] = frappe._dict(
+			production_order=row.against_id,
+			item=row.item,
+			lot_qty=get_production_order_pieces(row.item, row.qty),
+			time_and_action=row.name if is_open else None,
+			next_action=row.next_action,
+			status=get_stage(steps.get(row.name, {})),
+			is_open=is_open,
+		)
+	return facts
+
+
+def get_production_order_pieces(item, boxes) -> float:
+	"""Boxes x the FG Item Master's pieces per box; the boxes when the item has none."""
+	pieces_per_box = get_fg_pieces_per_box(item)["pieces_per_box"]
+	return flt(boxes) * pieces_per_box if pieces_per_box else flt(boxes)
+
+
+def get_time_and_action_steps(names) -> dict:
+	"""{T&A: {action: {actual}}} in action order, as `get_stage` reads them."""
+	steps = {}
+	for detail in frappe.get_all(
+		"SD YRP Time and Action Detail",
+		filters={"parenttype": TIME_AND_ACTION, "parentfield": "details", "parent": ["in", names or [""]]},
+		fields=["parent", "action", "actual_date as actual"],
+		order_by="parent asc, idx asc",
+	):
+		steps.setdefault(detail.parent, {})[detail.action] = {"actual": detail.actual}
+	return steps
+
+
+def is_open_lot(lot_facts) -> bool:
+	"""Still in finishing: an In Progress T&A whose sheet Status is not final, or a Finishing Plan that is not Done."""
+	if lot_facts.time_and_action and lot_facts.status not in FINAL_SHEET_STATUSES:
+		return True
+	return bool(lot_facts.finishing_plan and not lot_facts.is_done)
+
+
 def add_mrp_statuses(facts):
-	"""Set each Lot's `mrp_status`; only the /web view shows it, so the schedule on save skips this per-Lot read."""
+	"""Set each Lot's `mrp_status` (Production Order rows have none); only the /web view shows it, so the schedule on save skips this per-Lot read."""
 	work_orders = get_mrp_work_orders([lot_facts.work_order for lot_facts in facts.values()])
 	with attribute_read_scope():
 		for lot_facts in facts.values():
-			lot_facts.mrp_status = get_mrp_status(lot_facts, work_orders.get(lot_facts.work_order))
+			if lot_facts.lot:
+				lot_facts.mrp_status = get_mrp_status(lot_facts, work_orders.get(lot_facts.work_order))
 
 
 def get_mrp_work_orders(names) -> dict:
@@ -149,6 +223,16 @@ def add_time_and_actions(facts):
 def get_lot_qty(lot_facts) -> float:
 	"""The cutting qty once cutting is completed, else the Lot's planned qty."""
 	return flt(lot_facts.cutting_qty) if lot_facts.is_cutting_completed else get_lot_planned_qty(lot_facts)
+
+
+def get_lot_column_qty(lot_facts) -> float:
+	"""The Quantity column: the cutting qty once cutting is completed, else the Lot's order qty; pieces for a Production
+	Order row."""
+	if not lot_facts.lot:
+		return flt(lot_facts.lot_qty)
+	return (
+		flt(lot_facts.cutting_qty) if lot_facts.is_cutting_completed else flt(lot_facts.total_order_quantity)
+	)
 
 
 def get_lot_planned_qty(lot_facts) -> float:

@@ -55,7 +55,7 @@ test("hover card shows the date as DD-MM-YYYY", () => {
 test("Leave Allocation is a tab of the Time and Action page and uses styled hover cards only", () => {
 	const sheet = readFileSync(new URL("../src/departments/planning/time-and-action/sheet/TimeAndActionSheet.vue", import.meta.url), "utf8")
 	assert.match(sheet, /<Tab value="leave-allocation">Leave Allocation<\/Tab>/)
-	assert.match(sheet, /<KeepAlive>\s*<FinishingAllocationTab v-if="tab === 'finishing-allocation'" ref="activeTab" \/>\s*<LeaveAllocationTab v-else-if="tab === 'leave-allocation'" ref="activeTab" \/>\s*<\/KeepAlive>/)
+	assert.match(sheet, /<KeepAlive>\s*<FinishingAllocationTab v-if="tab === 'finishing-allocation'" ref="activeTab" @counts="finishingPending = pendingTotal\(\$event\)" \/>\s*<LeaveAllocationTab v-else-if="tab === 'leave-allocation'" ref="activeTab" \/>\s*<\/KeepAlive>/)
 	assert.match(sheet, /await \(sheetTab\.value \? autosave\.settle\(\) : activeTab\.value\?\.settle\(\)\)/)
 	assert.match(sheet, /watch\(sheetTab, \(next, previous\) => \{ if \(next && !previous\) load\(\) \}\)/)
 	const tab = readFileSync(new URL("../src/departments/planning/time-and-action/leave-allocation/LeaveAllocationTab.vue", import.meta.url), "utf8")

@@ -15,6 +15,7 @@ from essdee_yrp.accounts.purchase_invoice_workspace import (
 from essdee_yrp.api.duplicate import build_duplicate_values
 from essdee_yrp.erp_purchase_invoice import is_erp_purchase_invoice_available
 from essdee_yrp.purchase_invoice import MIGRATED_RATE_SOURCE, MODERN_RATE_SOURCE
+from essdee_yrp.supplier_bill.grns import SUPPLIER_BILL_FIELD
 from essdee_yrp.web_common import (
 	assert_expected_modified,
 	is_masked_value,
@@ -106,6 +107,9 @@ def _editor_payload(doc, is_existing: bool, duplicate_billing_supplier: bool) ->
 		"is_rate_only": rate_source == MIGRATED_RATE_SOURCE,
 		"modified": doc.get("modified") if is_existing else None,
 		"locked_fields": LOCKED_BILL_TRACKING_FIELDS if bill_tracking else [],
+		"has_supplier_bill": bool(
+			bill_tracking and frappe.db.get_value(BILL_TRACKING_DOCTYPE, bill_tracking, SUPPLIER_BILL_FIELD)
+		),
 		"schema": {
 			fieldname: _field_schema(doc, fieldname)
 			for fieldname in (*EDITOR_FIELDS, *EDITOR_DISPLAY_FIELDS)

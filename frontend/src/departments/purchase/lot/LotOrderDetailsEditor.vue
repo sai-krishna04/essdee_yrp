@@ -1,6 +1,6 @@
 <template>
 	<div class="lot-tab-stack">
-		<template v-if="isLocked"><Message severity="warn" :closable="false">Locked: Time &amp; Action exists or the Lot was transferred.</Message><LotOrderDetailsTab :order-details="readonlyDetails" /></template>
+		<template v-if="isLocked"><Message severity="warn" :closable="false">Locked: the Lot was transferred.</Message><LotOrderDetailsTab :order-details="readonlyDetails" /></template>
 		<template v-else>
 			<section v-for="(group, groupIndex) in groups" :key="groupIndex" class="lot-section">
 				<header><div><span>Order details</span><h2>{{ group.attributes.join(' · ') }}</h2></div><span class="lot-count">{{ countLabel(group.items.length, 'row') }}</span></header>

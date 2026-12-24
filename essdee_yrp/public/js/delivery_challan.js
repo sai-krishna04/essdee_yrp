@@ -19,8 +19,17 @@ frappe.ui.form.on("YRP Delivery Challan", {
 		return essdee_yrp.follow_location_warehouse(frm, "supplier", "to_warehouse");
 	},
 
+	fetch_from_other_lot(frm) {
+		if (!frm.doc.fetch_from_other_lot && frm.doc.source_lot) {
+			frm.set_value("source_lot", "");
+		}
+	},
+
 	refresh(frm) {
 		autofill_from_location_from_user_mapping(frm);
+		frm.set_query("source_lot", () => (
+			frm.doc.lot ? {filters: {name: ["!=", frm.doc.lot]}} : {}
+		));
 		exclude_cut_panel_movement_from_cancel_all(frm);
 		setTimeout(() => {
 			replace_return_button(frm);
@@ -45,7 +54,7 @@ function replace_return_button(frm) {
 
 function load_return_matrix(frm) {
 	frappe.call({
-		method: "yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan.get_return_delivery_items",
+		method: "essdee_yrp.delivery_challan_hooks.get_return_delivery_items",
 		args: {doc_name: frm.doc.name},
 		freeze: true,
 		freeze_message: __("Loading returnable items..."),

@@ -61,7 +61,6 @@ frappe.ui.form.on("SD YRP Lot", {
 		if (
 			!frm.is_new()
 			&& frm.has_perm("write")
-			&& !frm.doc.__onload?.time_and_action
 		) {
 			frm.add_custom_button("Calculate Order Items", () => {
 				let d = new frappe.ui.Dialog({
@@ -167,7 +166,7 @@ frappe.ui.form.on("SD YRP Lot", {
 		setup_time_and_action(frm)
 		frm.order_detail = new frappe.production.ui.CutPlanItems(frm.fields_dict['lot_item_order_detail_html'].wrapper)
 		if (frm.doc.__onload && frm.doc.__onload.order_item_details) {
-			frm.order_detail.load_data(frm.doc.__onload.order_item_details, frm.doc.__onload.time_and_action ? 1 : 0);
+			frm.order_detail.load_data(frm.doc.__onload.order_item_details, 0);
 		}
 		else {
 			frm.order_detail.load_data([], 0)

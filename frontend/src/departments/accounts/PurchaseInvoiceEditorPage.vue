@@ -91,6 +91,7 @@ import {
 	fetchExpenseHeads,
 	fetchGrnDetails,
 	getPurchaseInvoiceEditor,
+	getSupplierBillGrns,
 	savePurchaseInvoice,
 } from "../../api/accounts.js"
 import DepartmentPage from "../../components/DepartmentPage.vue"
@@ -110,6 +111,7 @@ import {
 	purchaseInvoicePreviewTotals,
 	purchaseInvoiceSaveValues,
 	queryValue,
+	supplierBillNotice,
 } from "./accountsViews.js"
 import PurchaseInvoiceEditorBody from "./components/PurchaseInvoiceEditorBody.vue"
 import PurchaseInvoiceEditorHeader from "./components/PurchaseInvoiceEditorHeader.vue"
@@ -193,6 +195,7 @@ async function load() {
 		applyFilterDefaults(request)
 		cleanSignature.value = signature.value
 		if (shouldFetchExpenseHeads.value && items.value.length) await loadExpenseHeads(request)
+		if (!request.name && billTracking.value && payload.has_supplier_bill) readSupplierBill(request)
 	} catch (reason) {
 		if (!isCurrentRequest(request)) return
 		loadFailed.value = true
@@ -264,6 +267,27 @@ function mergeExpenseHeads(rows) {
 	items.value = items.value.map((row) => expenseHeads.has(row.group_key)
 		? { ...row, expense_head: expenseHeads.get(row.group_key) }
 		: row)
+}
+
+/** Selects the GRNs read from the Bill Tracking's supplier bill, then fetches them. */
+async function readSupplierBill(request) {
+	fetching.value = true
+	const reading = { severity: "info", summary: "Reading supplier bill…", detail: "Finding the GRNs on the bill. This can take a minute.", life: 240000 }
+	toast.add(reading)
+	try {
+		const result = await getSupplierBillGrns(billTracking.value) || {}
+		if (!isCurrentRequest(request)) return
+		if (result.supplier && !form.supplier) form.supplier = result.supplier
+		if (result.against) form.against = result.against
+		grns.value = [...(result.grns || [])]
+		toast.add({ severity: result.unmatched?.length || !grns.value.length ? "warn" : "info", summary: "Supplier bill read", detail: supplierBillNotice(result), life: 8000 })
+	} catch (reason) {
+		if (isCurrentRequest(request)) showActionError("Supplier bill could not be read", reason, "Unable to read the supplier bill.")
+	} finally {
+		toast.remove(reading)
+		if (isCurrentRequest(request)) fetching.value = false
+	}
+	if (isCurrentRequest(request) && grns.value.length) await fetchSelectedGrns()
 }
 
 function updateField(fieldname, value) {

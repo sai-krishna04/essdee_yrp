@@ -41,6 +41,7 @@
 					:errors="errors"
 					:toolbar="[]"
 					:fill-shortcuts="false"
+					row-fill
 					@update:model-value="update"
 				>
 					<template #toolbar>

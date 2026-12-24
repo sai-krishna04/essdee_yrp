@@ -170,3 +170,47 @@ class TestPanelWiseClothMapping(FrappeTestCase):
 			target["panels"][0]["rows"][0]["values"]["Black"]["cloth"],
 			"Main Fabric",
 		)
+
+
+class TestClothNameSpaces(FrappeTestCase):
+	def test_cloth_options_ignore_stray_spaces(self):
+		doc = frappe._dict(
+			cloth_attributes=[frappe._dict(attribute="Panel")],
+			cloth_detail=[frappe._dict(name1="MAIN FABRIC ", cloth="Jersey")],
+		)
+		with patch.object(
+			panel_wise_cloth_mapping, "get_matrix_context", return_value=_set_item_consumption()
+		):
+			context = get_cloth_matrix_context(doc)
+		self.assertEqual(context["cloth_options"], ["MAIN FABRIC"])
+
+	def test_spaced_cloth_cell_still_validates(self):
+		context = {**_context(), "cloth_options": ["MAIN FABRIC"]}
+		expanded = expand_panel_wise_cloth_mapping_matrix(_matrix(" MAIN FABRIC "), context)
+		self.assertEqual({item["Cloth"] for item in expanded["items"]}, {"MAIN FABRIC"})
+
+	def test_save_strips_cloth_names_and_their_references(self):
+		from essdee_yrp.ipd_validations import strip_cloth_names
+
+		doc = frappe.new_doc("YRP Item Production Detail")
+		doc.append("cloth_detail", {"name1": " MAIN FABRIC ", "cloth": "Jersey"})
+		doc.cutting_cloths_json = {
+			"select_list": ["MAIN FABRIC "],
+			"items": [{"Panel": "Front", "Cloth": "MAIN FABRIC "}],
+		}
+		doc.stiching_accessory_json = {
+			"select_list": ["MAIN FABRIC "],
+			"items": [{"cloth_type": "MAIN FABRIC "}],
+		}
+		doc.panel_wise_cloth_mapping_json = {**_matrix("MAIN FABRIC "), "cloth_options": ["MAIN FABRIC "]}
+		strip_cloth_names(doc)
+		self.assertEqual(doc.cloth_detail[0].name1, "MAIN FABRIC")
+		self.assertEqual(doc.cutting_cloths_json["select_list"], ["MAIN FABRIC"])
+		self.assertEqual(doc.cutting_cloths_json["items"][0]["Cloth"], "MAIN FABRIC")
+		self.assertEqual(doc.stiching_accessory_json["select_list"], ["MAIN FABRIC"])
+		self.assertEqual(doc.stiching_accessory_json["items"][0]["cloth_type"], "MAIN FABRIC")
+		mapping = doc.panel_wise_cloth_mapping_json
+		self.assertEqual(mapping["cloth_options"], ["MAIN FABRIC"])
+		self.assertEqual(mapping["panels"][0]["rows"][0]["values"]["Black"]["cloth"], "MAIN FABRIC")
+		context = {**_context(), "cloth_options": ["MAIN FABRIC"]}
+		self.assertTrue(expand_panel_wise_cloth_mapping_matrix(mapping, context)["items"])

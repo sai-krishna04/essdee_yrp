@@ -25,7 +25,7 @@ test("the column settings gear sits alone in the trailing header cell, with no f
 	const trailing = source.match(/<th v-if="hasTrailingColumn"[^\n]*/)[0]
 	assert.doesNotMatch(corner, /ChildGridSettings/)
 	assert.match(trailing, /<ChildGridSettings/)
-	assert.match(source, /const hasTrailingColumn = gridSettings\.canConfigure\n/)
+	assert.match(source, /const hasTrailingColumn = computed\(\(\) => gridSettings\.canConfigure\.value && schemaColumns\.value\.some\(isConfigurable\)\)\n/)
 	assert.match(source, /<td v-if="hasTrailingColumn" \/>\n\t+<\/tr>\n\t+<\/tbody>/)
 	assert.doesNotMatch(source, /pi-times|entry-grid__remove/)
 })

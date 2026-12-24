@@ -114,6 +114,7 @@ def get_saved_actual_dia_rows(grn, work_order, *, planned_rows=()):
 		payload["pending_quantity"] = flt(source.pending_quantity)
 		payload["max_receivable_quantity"] = None
 		payload["rate"] = flt(source.cost)
+		payload["fabric_type"] = row.get("fabric_type") or source.get("fabric_type") or ""
 		rows.append(payload)
 	return rows
 
@@ -304,6 +305,7 @@ def calculate_consumption_plan(grn, work_order_doc=None):
 			wo.process_name,
 			demands,
 			identity=bool(identity_row or (step and step.get("shape") == "identity")),
+			dia_locked=is_dia_locked_work_order(wo),
 		)
 		rows = _align_cloth_input_rounding(
 			rows,
@@ -340,6 +342,7 @@ def _align_cloth_input_rounding(rows, wo, ipd, *, identity=False):
 		wo.process_name,
 		_get_output_demands(planned_grn, wo),
 		identity=identity,
+		dia_locked=is_dia_locked_work_order(wo),
 	)
 
 	def key(row, reference):
@@ -409,6 +412,7 @@ def _get_output_demands(grn, wo):
 				"attrs": physical_attrs,
 				"qty": actual_qty,
 				"item_variant": row.item_variant,
+				"fabric_type": source.get("fabric_type") or row.get("fabric_type") or "",
 				"reference_item_variant": reference,
 				"reference_allocations": actual_allocations,
 				"execution_key": get_row_execution_parameters(source).get(
@@ -548,10 +552,26 @@ def _calculate_saved_work_order_inputs(wo, demands):
 	return _aggregate_rows(rows)
 
 
-def _calculate_consumed_rows(ipd, process_name, demands, identity=False):
-	"""Return matrix principal inputs plus Item BOM process consumables."""
+def get_route_dia_demand(demand):
+	"""Return (matrix demand, physical Dia) for an Actual-Dia output booked on another Dia's route."""
+	dia_attribute = get_dia_attribute()
+	physical_dia = demand["attrs"].get(dia_attribute)
+	reference = demand.get("reference_item_variant")
+	route_dia = _variant_attrs(reference).get(dia_attribute) if reference else None
+	if not (physical_dia and route_dia) or physical_dia == route_dia:
+		return demand, None
+	return {**demand, "attrs": {**demand["attrs"], dia_attribute: route_dia}}, physical_dia
+
+
+def _calculate_consumed_rows(ipd, process_name, demands, identity=False, dia_locked=False):
+	"""Return matrix principal inputs plus Item BOM process consumables.
+
+	On a Dia-locked WO an Actual-Dia output matches its route's matrix by the
+	route Dia; its inputs then carry the physical Dia back.
+	"""
 	from yrp.yrp.utils.ipd_engine import get_consumables, get_process_io
 
+	dia_attribute = get_dia_attribute()
 	rows = []
 	for physical_demand in demands:
 		for demand in _route_demands(physical_demand):
@@ -560,6 +580,7 @@ def _calculate_consumed_rows(ipd, process_name, demands, identity=False):
 				"received_item_variant": demand["received_item_variant"],
 				"reference_item_variant": demand.get("reference_item_variant"),
 			}
+			fabric_type = demand.get("fabric_type") or ""
 			if identity:
 				parent_item = get_parent_item(demand["item_variant"])
 				rows.append(
@@ -568,19 +589,23 @@ def _calculate_consumed_rows(ipd, process_name, demands, identity=False):
 						"item_variant": demand["item_variant"],
 						"qty": demand["qty"],
 						"uom": frappe.db.get_value("Item", parent_item, "stock_uom"),
+						"fabric_type": fabric_type,
 					}
 				)
 			else:
 				# Calculate each output separately so exact valuation lineage survives.
-				for input_row in get_process_io(ipd.name, process_name, [demand])["inputs"]:
+				lookup, physical_dia = get_route_dia_demand(demand) if dia_locked else (demand, None)
+				for input_row in get_process_io(ipd.name, process_name, [lookup])["inputs"]:
+					attrs = input_row.get("attrs") or {}
+					if physical_dia and attrs.get(dia_attribute):
+						attrs = {**attrs, dia_attribute: physical_dia}
 					rows.append(
 						{
 							**mapping,
-							"item_variant": _resolve_variant(
-								input_row["item"], input_row.get("attrs") or {}
-							),
+							"item_variant": _resolve_variant(input_row["item"], attrs),
 							"qty": input_row["qty"],
 							"uom": input_row.get("uom"),
+							"fabric_type": fabric_type if input_row.get("item") == ipd.item else "",
 						}
 					)
 
@@ -618,6 +643,7 @@ def _aggregate_rows(rows):
 			row["item_variant"],
 			row.get("uom"),
 			row.get("reference_item_variant"),
+			row.get("fabric_type") or "",
 		)
 		if key not in aggregated:
 			aggregated[key] = {
@@ -628,6 +654,7 @@ def _aggregate_rows(rows):
 				"qty": 0.0,
 				"uom": row.get("uom"),
 				"reference_item_variant": row.get("reference_item_variant"),
+				"fabric_type": row.get("fabric_type") or "",
 			}
 		aggregated[key]["qty"] += flt(row.get("qty"))
 	return [
@@ -753,8 +780,10 @@ def _matching_input_sources(sources, required, wo, exact_business_key):
 				"Calculated input {0} matches {1} Work Order Deliverables in {2}; expected exactly one."
 			).format(required["item_variant"], len(candidates), wo.name)
 		)
+	required_fabric_type = required.get("fabric_type") or ""
 	candidates.sort(
 		key=lambda item: (
+			0 if required_fabric_type and (item["row"].get("fabric_type") or "") == required_fabric_type else 1,
 			0 if reference and reference in item["references"] else 1,
 			item["row"].idx or 0,
 			item["row"].name or "",
@@ -960,11 +989,12 @@ def _apply_consumption(grn, cancel=False):
 		return
 
 	from yrp.stock.dimensions import get_dimension_fieldnames
-	from yrp.stock.stock_ledger import make_sl_entries
 	from yrp.stock.utils import get_stock_balance
 	from yrp.yrp.doctype.yrp_delivery_challan.yrp_delivery_challan import (
 		_update_work_order_status,
 	)
+
+	from essdee_yrp.secondary_uom.ledger import make_sl_entries
 
 	frappe.db.get_value("YRP Work Order", grn.against_id, "name", for_update=True)
 	wo = frappe.get_doc("YRP Work Order", grn.against_id)

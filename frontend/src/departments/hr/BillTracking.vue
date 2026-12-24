@@ -25,6 +25,15 @@
 						<div class="bill-tracking-header__identity">
 							<h1 :id="headingId">Bill Tracking · <DocumentNameCopy :name="record.name" /></h1>
 							<DocumentStatusBadge :docstatus="record.docstatus" :label="record.form_status" />
+							<Button
+								class="bill-tracking-header__scans"
+								label="View Scanned Documents"
+								icon="pi pi-images"
+								severity="secondary"
+								size="small"
+								outlined
+								@click="scansVisible = true"
+							/>
 						</div>
 						<dl class="bill-tracking-header__facts">
 							<div><dt>Supplier</dt><dd :title="record.supplier || '—'"><DocumentLink doctype="Supplier" :name="record.supplier" :label="record.supplier || '—'" /></dd></div>
@@ -46,6 +55,15 @@
 							include-empty
 							aria-label="Bill Tracking details"
 							id-prefix="bill-tracking-overview"
+						/>
+						<BillTrackingScansDialog v-model:visible="scansVisible" :docname="workspace.record?.name || ''" />
+						<SupplierBillUpload
+							:model-value="workspace.record?.sd_yrp_supplier_bill || ''"
+							:docname="workspace.record?.name || ''"
+							:can-upload="Boolean(workspace.capabilities?.upload_supplier_bill?.allowed)"
+							:busy="acting === 'supplier_bill'"
+							@uploaded="saveSupplierBill"
+							@removed="deleteSupplierBill"
 						/>
 						<section class="bill-tracking-history erp-card" aria-labelledby="bill-tracking-history-title">
 							<h2 id="bill-tracking-history-title" class="bill-tracking-history__title">Bill Tracking History <span>{{ workspace.history?.length || 0 }}</span></h2>
@@ -107,6 +125,7 @@
 import DocumentLink from "../../components/common/DocumentLink.vue"
 import DocumentNameCopy from "../../components/common/DocumentNameCopy.vue"
 import { computed, onBeforeUnmount, ref, watch } from "vue"
+import Button from "primevue/button"
 import { useRoute, useRouter } from "vue-router"
 
 import {
@@ -116,7 +135,9 @@ import {
 	cancelBill,
 	executeBillTrackingCommand,
 	getBillTrackingWorkspace,
+	removeSupplierBill,
 	requestBillCancellation,
+	setSupplierBill,
 } from "../../api/hr.js"
 import DepartmentPage from "../../components/DepartmentPage.vue"
 import DocumentActionStrip from "../../components/documents/DocumentActionStrip.vue"
@@ -130,6 +151,8 @@ import { formatDisplayDate, formatDisplayDatetime } from "../../utils/dateFormat
 import FabricDocumentWorkspace from "../fabric-store/FabricDocumentWorkspace.vue"
 import BillTrackingAssignDialog from "./components/BillTrackingAssignDialog.vue"
 import BillTrackingCancelDialog from "./components/BillTrackingCancelDialog.vue"
+import BillTrackingScansDialog from "./components/BillTrackingScansDialog.vue"
+import SupplierBillUpload from "./components/SupplierBillUpload.vue"
 import { billTrackingActionItems } from "./hrViews.js"
 
 const DETAIL_GROUPS = [
@@ -167,6 +190,7 @@ const loadError = ref("")
 const actionError = ref("")
 const acting = ref("")
 const assignVisible = ref(false)
+const scansVisible = ref(false)
 const cancelVisible = ref(false)
 const confirmationVisible = ref(false)
 const pendingAction = ref("")
@@ -348,6 +372,14 @@ async function confirmCancel(reason) {
 	if (succeeded) cancelVisible.value = false
 }
 
+function saveSupplierBill(fileUrl) {
+	return runAction("supplier_bill", (name) => setSupplierBill(name, fileUrl))
+}
+
+function deleteSupplierBill() {
+	return runAction("supplier_bill", removeSupplierBill)
+}
+
 async function runAction(action, command) {
 	const request = beginRecordAction(action)
 	try {
@@ -435,10 +467,18 @@ watch(currentName, () => {
 	load(false)
 }, { immediate: true })
 
+/** Coming back from the scanner tab picks up a scan that became the Supplier Bill. */
+function refreshOnReturn() {
+	if (globalThis.document?.visibilityState === "visible" && !acting.value && workspace.value.record?.name) load(true)
+}
+
+globalThis.document?.addEventListener("visibilitychange", refreshOnReturn)
+
 onBeforeUnmount(() => {
 	isAlive = false
 	loadSequence += 1
 	actionSequence += 1
+	globalThis.document?.removeEventListener("visibilitychange", refreshOnReturn)
 })
 </script>
 

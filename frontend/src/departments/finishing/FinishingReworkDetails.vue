@@ -190,10 +190,11 @@ function toggle(series) {
 	expanded.value = expanded.value === series ? "" : series
 }
 
-function printRework(grn) {
+function printRework(grn, series) {
 	const query = new URLSearchParams({
 		doctype: "YRP Goods Received Note",
 		name: grn,
+		rework: series,
 		trigger_print: "1",
 		format: appliedShowReworked.value ? "Essdee Reworked Print" : "Essdee Rework Print",
 		no_letterhead: "1",

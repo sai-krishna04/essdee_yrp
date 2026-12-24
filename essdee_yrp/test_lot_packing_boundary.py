@@ -305,16 +305,13 @@ class TestLotPackingBoundary(FrappeTestCase):
 
 		calculate.assert_not_called()
 
-	def test_order_items_cannot_be_recalculated_after_time_and_action(self):
+	def test_order_items_recalculate_when_time_and_action_exists(self):
 		lot = FakeLot(has_time_and_action=True)
-		with (
-			patch.object(frappe, "get_doc", return_value=lot),
-			self.assertRaisesRegex(frappe.ValidationError, "after Time and Action"),
-		):
+		with patch.object(frappe, "get_doc", return_value=lot):
 			lot_controller.update_order_details("LOT-1")
 
-		self.assertFalse(lot.calculated)
-		self.assertFalse(lot.saved)
+		self.assertTrue(lot.calculated)
+		self.assertTrue(lot.saved)
 
 	def test_order_item_recalculation_requires_write_permission(self):
 		lot = FakeLot(allow_write=False)

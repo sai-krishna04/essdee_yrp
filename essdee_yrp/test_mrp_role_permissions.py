@@ -9,6 +9,8 @@ from essdee_yrp.mrp_role_permissions import (
 	MRP_ROLE_REVOKES,
 	PERMLEVEL_ROLE_GRANTS,
 	PROCESS_COST_WORKFLOW,
+	PURCHASE_REPORT_READS,
+	PURCHASE_REPORT_ROLES,
 	WORKFLOW_ROLE_MAP,
 	ensure_mrp_role_permissions,
 )
@@ -114,6 +116,35 @@ class TestMrpRolePermissions(IntegrationTestCase):
 			for role in ("Accounts User", "Accounts Manager"):
 				permissions = self.role_permissions(doctype, role)
 				self.assertTrue(permissions["read"] and permissions["report"])
+
+	def test_purchase_and_merch_roles_only_read_purchase_report_documents(self):
+		for doctype, permission_types in PURCHASE_REPORT_READS.items():
+			for role in PURCHASE_REPORT_ROLES:
+				with self.subTest(doctype=doctype, role=role):
+					permissions = self.role_permissions(doctype, role)
+					self.assertTrue(all(permissions[ptype] for ptype in permission_types))
+		for role in ("Purchase User", "Purchase Manager", "Merchandiser"):
+			for doctype in ("YRP Stock Entry", "YRP Delivery Challan", "YRP Stock Ledger Entry"):
+				with self.subTest(doctype=doctype, role=role):
+					permissions = self.role_permissions(doctype, role)
+					self.assertFalse(any(permissions[ptype] for ptype in ("write", "create", "submit", "cancel", "delete")))
+
+	def test_purchase_and_merch_roles_run_purchase_reports(self):
+		from essdee_yrp.fabric_store.web_workspace import is_report_runnable
+
+		email = "purchase-report-reader@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({
+				"doctype": "User", "email": email, "first_name": "Purchase Reader", "send_welcome_email": 0,
+			}).insert(ignore_permissions=True)
+		user = frappe.get_doc("User", email)
+		user.set("roles", [{"role": "Purchase User"}])
+		user.save(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(email)
+		for report in ("SD YRP Jobwork Issued Items", "SD YRP Non Jobwork Issued Items", "SD YRP Purchase Audit Report"):
+			with self.subTest(report=report):
+				self.assertTrue(is_report_runnable(report))
 
 	def test_merch_roles_run_stock_balance(self):
 		for report, roles in MRP_REPORT_ROLES.items():

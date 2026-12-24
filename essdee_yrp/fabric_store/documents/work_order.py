@@ -10,7 +10,6 @@ from frappe.utils import cint, flt
 from yrp import attribute_links as attribute_db
 from yrp.attribute_read_context import attribute_read_scope
 from yrp.stock.api import get_stock_dimensions_for_ui
-from yrp.stock.save_stock_items import group_items_for_ui
 from yrp.yrp.doctype.yrp_debit.yrp_debit import (
 	approve_debit,
 	create_debit,
@@ -44,6 +43,7 @@ from essdee_yrp.garment_work_order import (
 )
 from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 from essdee_yrp.rework_work_order import get_rework_source_rows
+from essdee_yrp.secondary_uom.editor import group_items_for_ui
 from essdee_yrp.time_and_action.tracking import update_expected_date
 from essdee_yrp.work_order_actions import (
 	get_delivery_challan_defaults,
@@ -61,6 +61,7 @@ from essdee_yrp.work_order_correction import (
 	create_work_order_correction,
 	get_work_order_correction_context,
 )
+from essdee_yrp.work_order_material_receipt import create_material_receipt, get_material_receipt_rows
 from essdee_yrp.work_order_piece_tracking import calculate_completed_pieces
 from essdee_yrp.work_order_reopen import reopen_work_order
 
@@ -506,6 +507,18 @@ def _capability_candidates(
 				"to_supplier": doc.get("supplier"),
 			},
 		},
+		"create_material_receipt": {
+			"label": _("Create Material Receipt"),
+			"eligible": bool(action_context.get("can_create_material_receipt")),
+		},
+		"create_material_request": {
+			"label": _("Create Material Request"),
+			"eligible": bool(action_context.get("can_create_material_request")),
+		},
+		"create_stock_entry_from_mr": {
+			"label": _("Create Stock Entry"),
+			"eligible": bool(is_open and _target_create_permission("YRP Stock Entry", adapter)),
+		},
 		"create_cutting_plan": {
 			"label": _("Make Cutting Plan"),
 			"eligible": bool(action_context.get("can_make_cutting_plan")),
@@ -614,6 +627,9 @@ def _build_work_order_workspace(name: str, *, _adapter=None) -> dict:
 	dimensions = _dimension_projection(doc, dimension_loader()) if doc.get("process_name") else []
 	delivery_challans = _related_documents(doc.name, "delivery_challan", _adapter)
 	goods_received_notes = _related_documents(doc.name, "goods_received_note", _adapter)
+	from essdee_yrp.fabric_store.documents.material_request import get_work_order_material_requests
+
+	material_requests = get_work_order_material_requests(doc.name)
 	calculated_items = [_as_dict(row) for row in (doc.get("work_order_calculated_items") or [])]
 	corrections = _work_order_corrections(doc.name, group_items)
 	readable_fields = {field["fieldname"] for field in workspace["fields"]}
@@ -655,6 +671,7 @@ def _build_work_order_workspace(name: str, *, _adapter=None) -> dict:
 			"related": {
 				"delivery_challans": delivery_challans,
 				"goods_received_notes": goods_received_notes,
+				"material_requests": material_requests,
 			},
 			# Compatibility aliases consumed by the current Work Order page.
 			"details": workspace["fields"],
@@ -919,6 +936,8 @@ def execute_work_order_command(
 		"create_work_order_correction",
 		"get_secondary_quantities",
 		"update_secondary_quantities",
+		"get_material_receipt_rows",
+		"create_material_receipt",
 	}
 	if command not in commands:
 		frappe.throw(_("Unsupported Work Order command: {0}").format(command))
@@ -946,6 +965,8 @@ def execute_work_order_command(
 				can_read_debits and _settings_role_allowed("debit_approval_role")
 			),
 		}
+	if command == "get_material_receipt_rows":
+		return get_material_receipt_rows(name)
 	if command == "get_secondary_quantities":
 		return {"rows": doc.get_secondary_quantity_rows()}
 	if command == "get_correction_context":
@@ -1095,6 +1116,11 @@ def execute_work_order_command(
 		)
 		workspace = get_work_order_workspace(name)
 		workspace["created"] = {"doctype": "YRP Work Order Correction", "name": correction, "docstatus": 1}
+		return workspace
+	elif command == "create_material_receipt":
+		created = create_material_receipt(name, payload.get("rows") or [])
+		workspace = get_work_order_workspace(name)
+		workspace["material_receipt"] = created
 		return workspace
 	elif command == "create_sewing_plan":
 		from essdee_yrp.sewing.plan import create_sewing_plan
