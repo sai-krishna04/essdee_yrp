@@ -23,6 +23,25 @@ class TestWorkOrderCustomization(FrappeTestCase):
 			)
 		)
 
+	def test_no_stock_reduce_is_an_essdee_custom_field(self):
+		field = frappe.get_meta("YRP Work Order", cached=False).get_field("no_stock_reduce")
+		self.assertIsNotNone(field)
+		self.assertEqual(field.fieldtype, "Check")
+		self.assertEqual(field.default, "0")
+		self.assertEqual(field.read_only, 1)
+		self.assertEqual(field.allow_on_submit, 1)
+		self.assertEqual(field.no_copy, 1)
+		self.assertTrue(
+			frappe.db.exists(
+				"Custom Field",
+				{
+					"dt": "YRP Work Order",
+					"fieldname": "no_stock_reduce",
+					"module": "Essdee YRP",
+				},
+			)
+		)
+
 	def test_item_is_explicit_and_production_detail_is_derived(self):
 		context = {
 			"is_cloth_process": True,

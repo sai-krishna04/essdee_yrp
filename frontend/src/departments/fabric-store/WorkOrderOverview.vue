@@ -62,7 +62,7 @@ const definitions = [
 		label: "Status & notes",
 		description: "Operational state, closure and instructions",
 		icon: "pi pi-clipboard",
-		fields: ["open_status", "close_reason", "sd_close_reason", "close_other_reason", "close_remarks", "closed_by", "comments"],
+		fields: ["open_status", "no_stock_reduce", "close_reason", "sd_close_reason", "close_other_reason", "close_remarks", "closed_by", "comments"],
 	},
 ]
 

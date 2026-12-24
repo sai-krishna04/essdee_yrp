@@ -16,6 +16,7 @@ from essdee_yrp.cutting.simple.config import (
 	is_cutting_work_order,
 )
 from essdee_yrp.cutting.simple.process_work_order import get_lot_simple_work_orders
+from essdee_yrp.cutting.simple.secondary_uom import get_managed_secondary_rule
 from essdee_yrp.ipd_attribute_links import major_stitching_value
 from essdee_yrp.overrides.work_order import PROCESS_COST_PENDING_FIELD
 
@@ -47,6 +48,7 @@ def get_unit_work_orders(filters=None):
 			"creation",
 			"total_quantity",
 			"docstatus",
+			"no_stock_reduce",
 		],
 		order_by="creation desc",
 	)
@@ -196,6 +198,7 @@ def get_stitching_work_orders(lots, filters=None):
 			"creation",
 			"total_quantity",
 			"docstatus",
+			"no_stock_reduce",
 		],
 		order_by="creation desc",
 	)
@@ -263,8 +266,12 @@ def build_lot(lot, work_orders):
 
 
 def get_work_order_row(row):
-	fields = ("name", "supplier", "supplier_name", "cutting_location", "open_status", "warehouse")
-	return {**{field: row.get(field) for field in fields}, "has_fabric_delivered": has_fabric_delivered(row)}
+	fields = ("name", "supplier", "supplier_name", "cutting_location", "open_status", "warehouse", "no_stock_reduce")
+	return {
+		**{field: row.get(field) for field in fields},
+		"no_stock_reduce": cint(row.get("no_stock_reduce")),
+		"has_fabric_delivered": has_fabric_delivered(row),
+	}
 
 
 def has_fabric_delivered(work_order):
@@ -332,6 +339,7 @@ def get_fabric_options(work_order):
 			"colour": attributes.get(ipd.packing_attribute),
 			"dia": attributes.get(dia_attribute),
 			"item_variant": row.item_variant,
+			"secondary_uoms": get_managed_secondary_rule(row.item_variant),
 		}
 	return list(options.values())
 

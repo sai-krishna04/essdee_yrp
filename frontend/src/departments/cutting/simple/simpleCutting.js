@@ -1,4 +1,5 @@
 import { openListDocument } from "../../../router/listDocumentNavigation.js"
+import { formatSecondaryQuantities, hasSecondaryQuantity, secondaryEntries, setSecondaryEntries } from "../../../engine/stock/secondaryQuantities.js"
 
 /** Pure helpers for the Simple Cutting Lot page. */
 
@@ -7,6 +8,16 @@ const round = (value) => Math.round(Number(value || 0) * PRECISION) / PRECISION
 const unique = (values) => [...new Set(values.filter(Boolean))]
 
 export const ENTRY_UOMS = ["Piece", "Dozen"]
+
+/** True only when `row` carries a Manage Stock Secondary UOM rule (`mandatory` non-empty). */
+export function hasManagedSecondaryUom(row) {
+	return Boolean(row?.secondary_uoms?.mandatory?.length)
+}
+
+function managedSecondaryPayload(row) {
+	if (!hasManagedSecondaryUom(row) || !hasSecondaryQuantity(row)) return undefined
+	return secondaryEntries(row, row.secondary_uoms)
+}
 
 /** Pieces for `qty` entered in `uom` ("Piece" or "Dozen"). */
 export function toPieces(qty, uom) {
@@ -37,15 +48,31 @@ export function entrySizes(sizes, quantities) {
 	return (sizes || []).map((size) => ({ size, qty: Number(quantities?.[size] || 0) })).filter((row) => row.qty > 0)
 }
 
-/** Editable Lot Transfer rows: the server balance prefilled as qty. */
+/** Editable Lot Transfer rows: the server balance prefilled as qty (and managed secondary balances when present). */
 export function lotTransferRows(serverRows) {
-	return (serverRows || []).map((row) => ({ ...row, balance: Number(row.qty || 0), qty: Number(row.qty || 0) }))
+	return (serverRows || []).map((row) => {
+		const next = { ...row, balance: Number(row.qty || 0), qty: Number(row.qty || 0) }
+		if (hasManagedSecondaryUom(next)) {
+			setSecondaryEntries(next, next.secondary_balances || [])
+		}
+		return next
+	})
 }
 
-/** `rows` argument of `make_lot_transfer`: only qty comes from the edited rows; rows with qty 0 are skipped. */
+/** `rows` argument of `make_lot_transfer`: only qty (and managed secondary quantities) come from edited rows; rows with qty 0 are skipped. */
 export function lotTransferPayload(rows, serverRows) {
 	return (serverRows || [])
-		.map((row, index) => ({ item: row.item, warehouse: row.warehouse, received_type: row.received_type, qty: Number(rows?.[index]?.qty || 0) }))
+		.map((row, index) => {
+			const edited = rows?.[index]
+			const secondary = managedSecondaryPayload(edited)
+			return {
+				item: row.item,
+				warehouse: row.warehouse,
+				received_type: row.received_type,
+				qty: Number(edited?.qty || 0),
+				...(secondary ? { secondary_quantities: secondary } : {}),
+			}
+		})
 		.filter((row) => row.qty > 0)
 }
 
@@ -82,22 +109,29 @@ export function fabricChoices(options, row = {}) {
 	}
 }
 
-/** Close Cutting rows with Remaining stock starting at 0 (all balance at unit written off). */
+/** Close Cutting rows with Remaining stock starting at 0 (standard close writes off all balance at unit). */
 export function closeRows(rows) {
 	return (rows || []).map((row) => ({ ...row, remaining: 0 }))
 }
 
-/** Fabric used, written off now, back to pending and validity of one Close Cutting row from Remaining stock. */
+/** True when any Close Cutting row has Remaining stock > 0, which auto-checks No Stock Reduce on the Work Order. */
+export function closeHasRemaining(rows) {
+	return (rows || []).some((row) => round(row?.remaining) > 0)
+}
+
+/** Preview of one Close Cutting row: writes off (balance - remaining) for GRN valuation and keeps `remaining` in the unit. */
 export function closeRowResult(row) {
 	const balance = round(row.balance_at_unit)
 	const remaining = round(row.remaining)
-	const writtenOff = round(balance - remaining)
+	const invalid = remaining < 0 || remaining > balance
+	const writtenOff = invalid ? 0 : round(balance - remaining)
+	const keptInUnit = invalid ? 0 : remaining
 	const used = round(Number(row.used_in_entries || 0) + writtenOff)
 	return {
 		used,
 		writtenOff,
-		backToPending: round(Number(row.delivered || 0) - used),
-		invalid: remaining < 0 || remaining > balance,
+		keptInUnit,
+		invalid,
 	}
 }
 
@@ -238,19 +272,40 @@ export function pieceGrid(pieces, primary, colour = "") {
 }
 
 export function piecePayload(sections) {
-	return gridCells(sections).map((cell) => ({ source_row: cell.source_row, qty: Number(cell.qty) || 0 }))
+	return gridCells(sections).map((cell) => {
+		const secondary = managedSecondaryPayload(cell)
+		return {
+			source_row: cell.source_row,
+			qty: Number(cell.qty) || 0,
+			...(secondary ? { secondary_quantities: secondary } : {}),
+		}
+	})
 }
 
-/** Accessories as a size grid starting at 0, keeping quantities already typed in `previous`. */
+/** Accessories as a size grid starting at 0, keeping quantities (and managed secondary quantities) already typed in `previous`. */
 export function accessoryGrid(rows, primary, previous = [], colour = "") {
-	const typed = new Map(gridCells(previous).map((cell) => [`${cell.item_variant}|${cell.set_combination}`, cell.qty]))
+	const typed = new Map(gridCells(previous).map((cell) => [`${cell.item_variant}|${cell.set_combination}`, cell]))
 	const sections = quantityGrid(rows, primary, true, colour ? [colour] : [])
-	for (const cell of gridCells(sections)) cell.qty = typed.get(`${cell.item_variant}|${cell.set_combination}`) ?? 0
+	for (const cell of gridCells(sections)) {
+		const prev = typed.get(`${cell.item_variant}|${cell.set_combination}`)
+		cell.qty = prev?.qty ?? 0
+		if (prev?.secondary_quantities && hasManagedSecondaryUom(cell)) {
+			setSecondaryEntries(cell, prev.secondary_quantities)
+		}
+	}
 	return sections
 }
 
 export function accessoryPayload(sections) {
-	return gridCells(sections).map((cell) => ({ item_variant: cell.item_variant, set_combination: cell.set_combination, qty: Number(cell.qty) || 0 }))
+	return gridCells(sections).map((cell) => {
+		const secondary = managedSecondaryPayload(cell)
+		return {
+			item_variant: cell.item_variant,
+			set_combination: cell.set_combination,
+			qty: Number(cell.qty) || 0,
+			...(secondary ? { secondary_quantities: secondary } : {}),
+		}
+	})
 }
 
 /** Deliverables as a size grid per item: `primary` values become columns, the other changing attributes (and `keep` ones always) name the lines, and each cell lists its rows. */
@@ -297,16 +352,31 @@ export function toggleLotSelection(selectedLots, lot) {
 	return list.includes(lot) ? list.filter((entry) => entry !== lot) : [...list, lot]
 }
 
-/** Rows, affected lots, uom and total quantity to reduce for one item across selected lots. */
+/** Rows, affected lots, uom and total quantity (plus managed secondary UOM totals) to reduce for one item across selected lots. */
 export function reduceStockPreview(rows, item) {
 	const matching = (rows || []).filter((row) => row?.item === item && Number(row?.qty || 0) > 0)
 	const totalQty = round(matching.reduce((sum, row) => sum + Number(row.qty || 0), 0))
-	return {
+	const secondaryUoms = matching.find((row) => hasManagedSecondaryUom(row))?.secondary_uoms || null
+	const totalsByUom = new Map()
+	if (secondaryUoms) {
+		for (const row of matching) {
+			for (const entry of secondaryEntries(row, secondaryUoms)) {
+				totalsByUom.set(entry.uom, round((totalsByUom.get(entry.uom) || 0) + Number(entry.qty || 0)))
+			}
+		}
+	}
+	const secondaryTotals = [...totalsByUom].map(([uom, qty]) => ({ uom, qty }))
+	const result = {
 		rows: matching,
 		lots: unique(matching.map((row) => row.lot)).sort(),
 		uom: matching[0]?.uom || "",
 		totalQty,
 	}
+	if (secondaryUoms) {
+		result.secondaryUoms = secondaryUoms
+		result.secondaryTotalDisplay = formatSecondaryQuantities({ secondary_quantities: secondaryTotals })
+	}
+	return result
 }
 
 /** Whether a Simple Lot Work Order row can create a DC or GRN directly from the Work Orders tab. */

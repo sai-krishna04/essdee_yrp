@@ -2,7 +2,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt, nowdate, nowtime
+from frappe.utils import cint, escape_html, flt, nowdate, nowtime
 from yrp.stock.job_worker_variant import get_job_worker_stock_variant
 from yrp.stock.shortage import get_stock_qty_precision
 from yrp.yrp.doctype.yrp_work_order.yrp_work_order import (
@@ -31,6 +31,8 @@ def close_work_order(
 	close_reason=None,
 	close_other_reason=None,
 	close_remarks=None,
+	no_stock_reduce=None,
+	keep_remaining_by_row=None,
 ):
 	"""Close with full actual excess usage or fail without clipping stock."""
 	from yrp.stock.stock_ledger import enqueue_voucher_repost
@@ -60,6 +62,9 @@ def close_work_order(
 	if doc.open_status == "Close":
 		return _close_result(doc.name, "Close")
 
+	if no_stock_reduce is not None:
+		doc.no_stock_reduce = cint(no_stock_reduce)
+
 	# Bulk Close closes directly; its endpoint owns the permission check.
 	is_bulk_close = bool(frappe.flags.get("work_order_bulk_close"))
 	if not is_bulk_close and not _is_wo_close_manager(throw_if_missing=True):
@@ -81,9 +86,11 @@ def close_work_order(
 
 	_validate_wo_close(doc)
 	_validate_internal_transfers_complete(doc.name)
-	warehouse = _get_warehouse_for_supplier(doc.supplier)
-	if not warehouse:
-		frappe.throw(_("No active Warehouse found for supplier {0}.").format(doc.supplier))
+	keep_map = frappe.parse_json(keep_remaining_by_row) if isinstance(keep_remaining_by_row, str) else (keep_remaining_by_row or {})
+	if not isinstance(keep_map, dict):
+		keep_map = {}
+	no_stock_reduce_flag = bool(cint(doc.get("no_stock_reduce")))
+	skip_stock_reduce = no_stock_reduce_flag and not keep_map
 
 	entries = []
 	excess_plans = []
@@ -91,81 +98,89 @@ def close_work_order(
 	posting_date = nowdate()
 	posting_time = nowtime()
 	precision = get_stock_qty_precision()
-	for row in doc.get("deliverables") or []:
-		reduce_qty = flt(flt(row.qty) - flt(row.pending_quantity) - flt(row.stock_update), precision)
-		if reduce_qty <= 0:
-			continue
-		if get_job_worker_stock_variant(doc, row.item_variant) != row.item_variant:
-			# The unit holds these as another stage (Loose Piece); they stay for later lots.
-			continue
-		conversion = get_conversion_factor(row.item_variant, row.uom)
-		factor = flt(conversion.get("conversion_factor")) or 1
-		dimensions = _stock_dimension_values(doc, row)
-		bucket = (row.item_variant, warehouse, tuple(sorted(dimensions.items())))
-		if bucket not in remaining_by_bucket:
-			balance, valuation_rate = get_stock_balance(
-				row.item_variant,
-				warehouse,
-				posting_date=posting_date,
-				posting_time=posting_time,
-				with_valuation_rate=True,
-				**dimensions,
-			)
-			remaining_by_bucket[bucket] = {
-				"qty": max(flt(balance), 0),
-				"valuation_rate": flt(valuation_rate),
-			}
+	if not skip_stock_reduce:
+		warehouse = _get_warehouse_for_supplier(doc.supplier)
+		if not warehouse:
+			frappe.throw(_("No active Warehouse found for supplier {0}.").format(doc.supplier))
 
-		bucket_balance = remaining_by_bucket[bucket]
-		# Write off what the supplier still holds, capped at the balance.
-		reduce_stock_qty = min(reduce_qty * factor, bucket_balance["qty"])
-		if reduce_stock_qty <= QTY_TOLERANCE:
-			continue
-		reduce_qty = reduce_stock_qty / factor
-
-		result_key = f"wo-close:{row.name}"
-		entries.append(
-			{
-				"item": row.item_variant,
-				"warehouse": warehouse,
-				"uom": conversion.get("stock_uom") or row.uom,
-				"voucher_type": doc.doctype,
-				"voucher_no": doc.name,
-				"voucher_detail_no": row.name,
-				"posting_date": posting_date,
-				"posting_time": posting_time,
-				"qty": -reduce_stock_qty,
-				"rate": 0,
-				"outgoing_rate": flt(row.valuation_rate or row.rate or bucket_balance["valuation_rate"]),
-				"is_cancelled": 0,
-				"_result_key": result_key,
-				**dimensions,
-			}
-		)
-		excess_plans.append(
-			{
-				"result_key": result_key,
-				"deliverable": row,
-				"quantity": reduce_qty,
-				"stock_quantity": reduce_stock_qty,
-				"stock_uom": conversion.get("stock_uom") or row.uom,
-				"dimensions": dimensions,
-			}
-		)
-		bucket_balance["qty"] -= reduce_stock_qty
-
-	ledger_result = make_sl_entries(entries, return_details=True, force_inline=True)
-	for plan in excess_plans:
-		detail = ledger_result["entries"].get(plan["result_key"])
-		if not detail:
-			frappe.throw(
-				_("Could not calculate actual excess-usage value for {0}.").format(
-					plan["deliverable"].item_variant
+		for row in doc.get("deliverables") or []:
+			reduce_qty = flt(flt(row.qty) - flt(row.pending_quantity) - flt(row.stock_update), precision)
+			if reduce_qty <= 0:
+				continue
+			if get_job_worker_stock_variant(doc, row.item_variant) != row.item_variant:
+				# The unit holds these as another stage (Loose Piece); they stay for later lots.
+				continue
+			conversion = get_conversion_factor(row.item_variant, row.uom)
+			factor = flt(conversion.get("conversion_factor")) or 1
+			dimensions = _stock_dimension_values(doc, row)
+			bucket = (row.item_variant, warehouse, tuple(sorted(dimensions.items())))
+			if bucket not in remaining_by_bucket:
+				balance, valuation_rate = get_stock_balance(
+					row.item_variant,
+					warehouse,
+					posting_date=posting_date,
+					posting_time=posting_time,
+					with_valuation_rate=True,
+					**dimensions,
 				)
+				remaining_by_bucket[bucket] = {
+					"qty": max(flt(balance), 0),
+					"valuation_rate": flt(valuation_rate),
+				}
+
+			bucket_balance = remaining_by_bucket[bucket]
+			keep_stock_qty = max(flt(keep_map.get(row.name), precision), 0) * factor
+			available_to_reduce = max(flt(bucket_balance["qty"] - keep_stock_qty, precision), 0)
+			# Write off what the supplier consumed, leaving any kept remaining stock in the unit.
+			reduce_stock_qty = min(reduce_qty * factor, available_to_reduce)
+			if reduce_stock_qty <= QTY_TOLERANCE:
+				continue
+			reduce_qty = reduce_stock_qty / factor
+
+			result_key = f"wo-close:{row.name}"
+			entries.append(
+				{
+					"item": row.item_variant,
+					"warehouse": warehouse,
+					"uom": conversion.get("stock_uom") or row.uom,
+					"voucher_type": doc.doctype,
+					"voucher_no": doc.name,
+					"voucher_detail_no": row.name,
+					"posting_date": posting_date,
+					"posting_time": posting_time,
+					"qty": -reduce_stock_qty,
+					"rate": 0,
+					"outgoing_rate": flt(row.valuation_rate or row.rate or bucket_balance["valuation_rate"]),
+					"is_cancelled": 0,
+					"_result_key": result_key,
+					**dimensions,
+				}
 			)
-		plan["ledger_detail"] = detail
-		_record_excess_usage(doc, plan)
-		plan["deliverable"].stock_update = flt(plan["deliverable"].stock_update) + flt(plan["quantity"])
+			excess_plans.append(
+				{
+					"result_key": result_key,
+					"deliverable": row,
+					"quantity": reduce_qty,
+					"stock_quantity": reduce_stock_qty,
+					"stock_uom": conversion.get("stock_uom") or row.uom,
+					"dimensions": dimensions,
+				}
+			)
+			bucket_balance["qty"] -= reduce_stock_qty
+
+		if entries or not no_stock_reduce_flag:
+			ledger_result = make_sl_entries(entries, return_details=True, force_inline=True)
+			for plan in excess_plans:
+				detail = ledger_result["entries"].get(plan["result_key"])
+				if not detail:
+					frappe.throw(
+						_("Could not calculate actual excess-usage value for {0}.").format(
+							plan["deliverable"].item_variant
+						)
+					)
+				plan["ledger_detail"] = detail
+				_record_excess_usage(doc, plan)
+				plan["deliverable"].stock_update = flt(plan["deliverable"].stock_update) + flt(plan["quantity"])
 
 	_apply_close_details(doc, "Close", None, other_reason, close_remarks)
 	doc.sd_close_reason = selected_reason
@@ -173,22 +188,25 @@ def close_work_order(
 	doc.is_delivered = 1
 	doc.total_quantity = 0
 	doc.save(ignore_permissions=True)
-	write_off_correction_stock(doc)
-	outputs = get_work_order_output_allocations(doc) if excess_plans else []
-	if excess_plans and not outputs:
-		doc.add_comment("Comment", _get_write_off_comment(excess_plans))
+	if not no_stock_reduce_flag:
+		write_off_correction_stock(doc)
+	if not skip_stock_reduce and (excess_plans or not no_stock_reduce_flag):
+		outputs = get_work_order_output_allocations(doc) if excess_plans else []
+		if excess_plans and not outputs:
+			doc.add_comment("Comment", _get_write_off_comment(excess_plans))
 
-	if not has_close_valuation(doc.name):
-		post_close_valuation(doc, excess_plans, outputs, posting_date)
+		if not has_close_valuation(doc.name):
+			post_close_valuation(doc, excess_plans, outputs, posting_date)
 	close_voucher_reservations("YRP Work Order", doc.name)
-	enqueue_voucher_repost(
-		frappe._dict(
-			doctype=doc.doctype,
-			name=doc.name,
-			posting_date=posting_date,
-			posting_time=posting_time,
+	if not skip_stock_reduce and (excess_plans or not no_stock_reduce_flag):
+		enqueue_voucher_repost(
+			frappe._dict(
+				doctype=doc.doctype,
+				name=doc.name,
+				posting_date=posting_date,
+				posting_time=posting_time,
+			)
 		)
-	)
 	return {
 		"status": "Close",
 		"deducted_qty": round(sum(flt(plan["stock_quantity"]) for plan in excess_plans), 3),

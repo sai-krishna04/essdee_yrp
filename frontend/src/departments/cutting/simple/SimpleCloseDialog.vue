@@ -5,21 +5,32 @@
 			<div v-if="!rows.length" class="erp-empty-state"><i class="pi pi-inbox" aria-hidden="true" /><strong>No fabric deliverables</strong><span>This Work Order has no fabric to account for.</span></div>
 			<div v-else class="erp-table-wrap">
 				<table class="erp-data-table simple-table">
-					<thead><tr><th>Fabric</th><th class="erp-number">Delivered</th><th class="erp-number">Used in entries</th><th class="erp-number">Balance at unit</th><th class="erp-number">Remaining stock</th><th class="erp-number">Fabric used</th><th class="erp-number">Written off now</th><th class="erp-number">Back to pending</th></tr></thead>
+					<thead><tr><th>Fabric</th><th class="erp-number">Delivered</th><th class="erp-number">Used in entries</th><th class="erp-number">Balance at unit</th><th class="erp-number">Remaining stock</th><th class="erp-number">Fabric used</th><th class="erp-number">Written off now</th><th class="erp-number">Kept in unit</th></tr></thead>
 					<tbody>
 						<tr v-for="row in rows" :key="row.deliverable_row">
 							<td>{{ row.item_variant }}</td>
-							<td class="erp-number">{{ formatNumber(row.delivered, 2) }}</td>
+							<td class="erp-number">
+								{{ formatNumber(row.delivered, 2) }}
+								<small v-if="row.secondary_delivered_display" class="simple-close__secondary">{{ row.secondary_delivered_display }}</small>
+							</td>
 							<td class="erp-number">{{ formatNumber(row.used_in_entries, 2) }}</td>
-							<td class="erp-number">{{ formatNumber(row.balance_at_unit, 2) }}</td>
+							<td class="erp-number">
+								{{ formatNumber(row.balance_at_unit, 2) }}
+								<small v-if="row.secondary_balance_display" class="simple-close__secondary">{{ row.secondary_balance_display }}</small>
+							</td>
 							<td class="erp-number"><InputNumber v-model="row.remaining" :min="0" :max-fraction-digits="3" :invalid="closeRowResult(row).invalid" input-class="simple-number-input" :aria-label="`${row.item_variant} remaining stock`" /></td>
 							<td class="erp-number">{{ formatNumber(closeRowResult(row).used, 2) }}</td>
 							<td class="erp-number">{{ formatNumber(closeRowResult(row).writtenOff, 2) }}</td>
-							<td class="erp-number">{{ formatNumber(closeRowResult(row).backToPending, 2) }}</td>
+							<td class="erp-number">{{ formatNumber(closeRowResult(row).keptInUnit, 2) }}</td>
 						</tr>
 					</tbody>
 				</table>
 			</div>
+			<Message v-if="rows.length" :severity="hasRemaining ? 'info' : 'secondary'" :closable="false">
+				{{ hasRemaining
+					? "Remaining stock entered: No Stock Reduce will be checked on the Work Order. Only the Written off now qty is deducted and added to GRN valuation; Remaining stock stays in the cutting unit."
+					: "Remaining stock is 0: Full balance at unit will be written off and its value split across the received GRN items (standard Work Order close)." }}
+			</Message>
 			<Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
 		</div>
 		<template #footer>
@@ -35,10 +46,10 @@ import Dialog from "primevue/dialog"
 import InputNumber from "primevue/inputnumber"
 import Message from "primevue/message"
 import { useToast } from "primevue/usetoast"
-import { ref, watch } from "vue"
+import { computed, ref, watch } from "vue"
 
 import { closeSimpleCutting } from "../../../api/simpleCutting.js"
-import { closePayload, closeRowResult, closeRows, formatNumber } from "./simpleCutting.js"
+import { closeHasRemaining, closePayload, closeRowResult, closeRows, formatNumber } from "./simpleCutting.js"
 
 const props = defineProps({
 	visible: { type: Boolean, default: false },
@@ -52,6 +63,7 @@ const toast = useToast()
 const rows = ref([])
 const error = ref("")
 const saving = ref(false)
+const hasRemaining = computed(() => closeHasRemaining(rows.value))
 
 watch(() => props.visible, (visible) => {
 	if (!visible) return
@@ -84,4 +96,5 @@ async function close() {
 
 <style scoped>
 .simple-table :deep(.p-inputnumber) { width: 110px; }
+.simple-close__secondary { display: block; color: var(--erp-text-muted); font-size: var(--erp-font-size-min); white-space: nowrap; }
 </style>

@@ -243,12 +243,14 @@ class TestSimpleCutting(IntegrationTestCase):
 		)
 		row = self.deliverable()
 		self.assertEqual(result["status"], "Close")
+		self.assertEqual(result["no_stock_reduce"], 0)
 		self.assertAlmostEqual(flt(row.stock_update), 15)
-		self.assertAlmostEqual(flt(row.pending_quantity), pending + 5)
+		self.assertAlmostEqual(flt(row.pending_quantity), pending)
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 0)
 		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "open_status"), "Close")
+		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "no_stock_reduce"), 0)
 
-	def test_close_after_lot_transfer_with_remaining_stock(self):
+	def test_close_after_lot_transfer_with_remaining_stock_auto_checks_no_stock_reduce(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		to_lot = frappe.get_all("SD YRP Lot", filters={"name": ["!=", self.lot]}, pluck="name", limit=1)[0]
 		lot_transfer.make_lot_transfer(
@@ -272,12 +274,14 @@ class TestSimpleCutting(IntegrationTestCase):
 		)
 		row = self.deliverable()
 		self.assertEqual(result["status"], "Close")
+		self.assertEqual(result["no_stock_reduce"], 1)
 		self.assertAlmostEqual(flt(row.stock_update), 13)
-		self.assertAlmostEqual(flt(row.pending_quantity), pending + 7)
+		self.assertAlmostEqual(flt(row.pending_quantity), pending)
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 2)
 		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "open_status"), "Close")
+		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "no_stock_reduce"), 1)
 
-	def test_close_with_leftover_kept_in_lot(self):
+	def test_close_with_leftover_kept_in_lot_auto_checks_no_stock_reduce(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		frappe.set_user("Administrator")
 		close.close_simple_cutting(
@@ -286,16 +290,17 @@ class TestSimpleCutting(IntegrationTestCase):
 		self.assertAlmostEqual(flt(self.deliverable().stock_update), 15)
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 5)
 		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "open_status"), "Close")
+		self.assertEqual(frappe.db.get_value("YRP Work Order", self.work_order, "no_stock_reduce"), 1)
 
 	def test_summary_delivered_unchanged_after_close(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		frappe.set_user("Administrator")
 		result = close.close_simple_cutting(
-			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 5}])
+			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 0}])
 		)
 		group = next(row for row in result["lot"]["summary"]["groups"] if row["title"] == "Main fabric")
 		self.assertAlmostEqual(group["rows"][0]["totals"]["delivered"], 20)
-		self.assertAlmostEqual(group["rows"][0]["totals"]["used"], 15)
+		self.assertAlmostEqual(group["rows"][0]["totals"]["used"], 20)
 
 	def test_work_order_list_includes_stitching_work_order(self):
 		names = [row["name"] for row in lot_workspace.get_simple_work_orders()["work_orders"]]
@@ -317,20 +322,13 @@ class TestSimpleCutting(IntegrationTestCase):
 				self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": -1}])
 			)
 
-	def test_close_used_below_entries_rejected(self):
-		self.make_entry(fabric=self.fabric_used(3))
-		with self.assertRaisesRegex(frappe.ValidationError, "below"):
-			close.close_simple_cutting(
-				self.work_order,
-				fabric_used=json.dumps([{"deliverable_row": self.fabric.deliverable_row, "used": 2}]),
-			)
-
 	def test_non_manager_close_closes_directly(self):
 		self.make_entry(fabric=self.fabric_used(3))
 		result = close.close_simple_cutting(
 			self.work_order, json.dumps([{"deliverable_row": self.fabric.deliverable_row, "remaining": 5}])
 		)
 		self.assertEqual(result["status"], "Close")
+		self.assertEqual(result["no_stock_reduce"], 1)
 		self.assertAlmostEqual(flt(self.deliverable().stock_update), 15)
 		self.assertAlmostEqual(self.stock_of(self.fabric.item_variant), 5)
 

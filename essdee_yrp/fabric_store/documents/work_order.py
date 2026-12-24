@@ -73,6 +73,7 @@ WORK_ORDER_FIELDS = (
 	"supplier_name",
 	"includes_packing",
 	"no_receivables",
+	"no_stock_reduce",
 	"process_name",
 	"lot",
 	"item",
@@ -162,6 +163,7 @@ WORK_ORDER_RECORD_FIELDS = (
 	"supplier_name",
 	"includes_packing",
 	"no_receivables",
+	"no_stock_reduce",
 	"process_name",
 	"item",
 	"production_detail",
@@ -957,6 +959,7 @@ def execute_work_order_command(
 			"close_reason": doc.get("sd_close_reason") or "",
 			"close_other_reason": doc.get("close_other_reason") or "",
 			"close_remarks": doc.get("close_remarks") or "",
+			"no_stock_reduce": cint(doc.get("no_stock_reduce")),
 			"can_create_debit": bool(
 				has_debit_request_permission()
 				and not frappe.db.exists("YRP Debit", {"work_order": name, "docstatus": 1, "on_close": 1})

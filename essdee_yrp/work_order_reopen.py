@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import escape_html, flt
+from frappe.utils import cint, escape_html, flt
 from yrp.stock.dimensions import get_dimension_fieldnames
 from yrp.stock.shortage import get_stock_qty_precision
 from yrp.stock.utils import get_conversion_factor
@@ -21,8 +21,10 @@ def reopen_work_order(work_order):
 
 	close_entries = get_unreversed_close_entries(doc.name)
 	precision = get_stock_qty_precision()
-	if not close_entries and any(
-		flt(row.stock_update, precision) > 0 for row in doc.get("deliverables") or []
+	if (
+		not close_entries
+		and not cint(doc.get("no_stock_reduce"))
+		and any(flt(row.stock_update, precision) > 0 for row in doc.get("deliverables") or [])
 	):
 		frappe.throw(
 			_(
@@ -36,6 +38,8 @@ def reopen_work_order(work_order):
 	for fieldname in CLOSE_FIELDS:
 		if doc.meta.get_field(fieldname):
 			doc.set(fieldname, None)
+	if doc.meta.get_field("no_stock_reduce"):
+		doc.set("no_stock_reduce", 0)
 	doc.open_status = "Open"
 	doc.set_total_quantity()
 	doc.save(ignore_permissions=True)

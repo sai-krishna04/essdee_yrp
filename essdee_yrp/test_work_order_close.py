@@ -773,3 +773,143 @@ class TestEssdeeWorkOrderClose(UnitTestCase):
 		self.assertEqual(result, {"status": "Close", "deducted_qty": 8.0})
 		register_links.assert_not_called()
 		create_adjustment.assert_not_called()
+
+	def test_no_stock_reduce_keeps_stock_in_unit_and_skips_valuation_split(self):
+		row = frappe._dict(
+			name="DEL-1",
+			idx=1,
+			item_variant="FABRIC-60",
+			qty=60,
+			pending_quantity=0,
+			stock_update=54,
+			uom="Kg",
+			valuation_rate=300,
+			rate=0,
+		)
+		doc = _work_order([row])
+		doc.no_stock_reduce = 1
+		svc = "yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment"
+		with ExitStack() as stack:
+			for context in _close_patches(doc):
+				stack.enter_context(context)
+			make_sl_entries = stack.enter_context(patch("essdee_yrp.secondary_uom.ledger.make_sl_entries"))
+			write_off_correction = stack.enter_context(
+				patch("essdee_yrp.work_order_correction.write_off_correction_stock")
+			)
+			register_links = stack.enter_context(patch(f"{svc}.register_production_links"))
+			create_adjustment = stack.enter_context(patch(f"{svc}.create_adjustment"))
+			result = close_work_order("WO-TEST", sd_close_reason="NA")
+
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 0.0})
+		self.assertEqual(row.stock_update, 54)
+		self.assertEqual(doc.is_delivered, 1)
+		self.assertEqual(doc.total_quantity, 0)
+		self.assertEqual(doc.no_stock_reduce, 1)
+		doc.save.assert_called_once_with(ignore_permissions=True)
+		make_sl_entries.assert_not_called()
+		write_off_correction.assert_not_called()
+		register_links.assert_not_called()
+		create_adjustment.assert_not_called()
+
+	def test_no_stock_reduce_argument_overrides_doc_field_on_close(self):
+		row = frappe._dict(
+			name="DEL-1",
+			idx=1,
+			item_variant="FABRIC-60",
+			qty=60,
+			pending_quantity=0,
+			stock_update=54,
+			uom="Kg",
+			valuation_rate=300,
+			rate=0,
+		)
+		doc = _work_order([row])
+		doc.no_stock_reduce = 0
+		with ExitStack() as stack:
+			for context in _close_patches(doc):
+				stack.enter_context(context)
+			make_sl_entries = stack.enter_context(patch("essdee_yrp.secondary_uom.ledger.make_sl_entries"))
+			result = close_work_order("WO-TEST", sd_close_reason="NA", no_stock_reduce=1)
+
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 0.0})
+		self.assertEqual(doc.no_stock_reduce, 1)
+		self.assertEqual(row.stock_update, 54)
+		make_sl_entries.assert_not_called()
+
+	def test_keep_remaining_values_only_consumed_qty_and_keeps_remaining_in_unit(self):
+		row = frappe._dict(
+			name="DEL-1",
+			idx=1,
+			item_variant="FABRIC-50",
+			qty=50,
+			pending_quantity=0,
+			stock_update=0,
+			uom="Kg",
+			valuation_rate=100,
+			rate=0,
+		)
+		doc = _work_order([row])
+		svc = "yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment"
+		with ExitStack() as stack:
+			for context in _close_patches(doc, balance=(50, 100)):
+				stack.enter_context(context)
+			stack.enter_context(patch(
+				"yrp.stock.utils.get_conversion_factor",
+				return_value={"conversion_factor": 1, "stock_uom": "Kg"},
+			))
+			make_sl_entries = stack.enter_context(patch("yrp.stock.stock_ledger.make_sl_entries"))
+			create_adjustment = stack.enter_context(patch(f"{svc}.create_adjustment"))
+			make_sl_entries.return_value = {
+				"entries": {"wo-close:DEL-1": {"sle": "SLE-45", "qty": 45, "value": 4500, "rate": 100}}
+			}
+			result = close_work_order(
+				"WO-TEST",
+				sd_close_reason="NA",
+				no_stock_reduce=1,
+				keep_remaining_by_row={"DEL-1": 5},
+			)
+
+		entry = make_sl_entries.call_args.args[0][0]
+		self.assertEqual(entry["qty"], -45)
+		self.assertEqual(row.stock_update, 45)
+		self.assertEqual(doc.no_stock_reduce, 1)
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 45.0})
+		allocation = create_adjustment.call_args.kwargs["allocations"][0]
+		self.assertEqual(allocation["source_sle"], "SLE-45")
+		self.assertEqual(allocation["difference"], 4500)
+
+	def test_keep_remaining_equal_to_balance_writes_off_zero_and_skips_valuation(self):
+		row = frappe._dict(
+			name="DEL-1",
+			idx=1,
+			item_variant="FABRIC-50",
+			qty=50,
+			pending_quantity=0,
+			stock_update=45,
+			uom="Kg",
+			valuation_rate=100,
+			rate=0,
+		)
+		doc = _work_order([row])
+		svc = "yrp.yrp_stock.doctype.yrp_stock_valuation_adjustment.yrp_stock_valuation_adjustment"
+		with ExitStack() as stack:
+			for context in _close_patches(doc, balance=(5, 100)):
+				stack.enter_context(context)
+			stack.enter_context(patch(
+				"yrp.stock.utils.get_conversion_factor",
+				return_value={"conversion_factor": 1, "stock_uom": "Kg"},
+			))
+			make_sl_entries = stack.enter_context(patch("essdee_yrp.secondary_uom.ledger.make_sl_entries"))
+			create_adjustment = stack.enter_context(patch(f"{svc}.create_adjustment"))
+			result = close_work_order(
+				"WO-TEST",
+				sd_close_reason="NA",
+				no_stock_reduce=1,
+				keep_remaining_by_row={"DEL-1": 5},
+			)
+
+		self.assertEqual(result, {"status": "Close", "deducted_qty": 0.0})
+		self.assertEqual(row.stock_update, 45)
+		self.assertEqual(doc.no_stock_reduce, 1)
+		make_sl_entries.assert_not_called()
+		create_adjustment.assert_not_called()

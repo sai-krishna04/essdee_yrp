@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, canSaveSimpleDc, canSaveSimpleGrn, closePayload, closeRowResult, closeRows, createdLotDetail, extractReportLots, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, reduceStockPreview, resolveReportWarehouse, toPieces, toggleLotSelection, workOrderRowActions } from "../src/departments/cutting/simple/simpleCutting.js"
+import { addableLotOptions, canCancelEntry, canCreateLotWorkOrder, canSaveSimpleDc, canSaveSimpleGrn, closeHasRemaining, closePayload, closeRowResult, closeRows, createdLotDetail, extractReportLots, ipdWarning, defaultEntryWorkOrder, defaultPanels, entryTotals, lotTransferPayload, lotTransferRows, newWorkOrderDefaults, reduceStockPreview, resolveReportWarehouse, toPieces, toggleLotSelection, workOrderRowActions } from "../src/departments/cutting/simple/simpleCutting.js"
 
 const PANELS = [{ panel: "Front", quantity: 1, is_major: 1 }, { panel: "Back", quantity: 1, is_major: 0 }, { panel: "Sleeve", quantity: 2, is_major: 0 }]
 
@@ -140,22 +140,30 @@ test("opening from a Simple Cutting list hands the page back and prev/next throu
 	assert.equal(pushed[0].name, "cutting-work-order")
 })
 
-test("Close Cutting asks for remaining stock and derives used, written off and back to pending", async () => {
-	const [row] = closeRows([{ deliverable_row: "d1", item_variant: "Fabric-Black-34", delivered: 20, used_in_entries: 3, balance_at_unit: 17 }])
+test("Close Cutting asks for remaining stock and values only consumed balance while keeping remaining in unit", async () => {
+	const [row] = closeRows([{ deliverable_row: "d1", item_variant: "Fabric-Black-34", delivered: 50, used_in_entries: 0, balance_at_unit: 50 }])
 	assert.equal(row.remaining, 0)
-	assert.deepEqual(closeRowResult(row), { used: 20, writtenOff: 17, backToPending: 0, invalid: false })
+	assert.equal(closeHasRemaining([row]), false)
+	assert.deepEqual(closeRowResult(row), { used: 50, writtenOff: 50, keptInUnit: 0, invalid: false })
 	row.remaining = 5
-	assert.deepEqual(closeRowResult(row), { used: 15, writtenOff: 12, backToPending: 5, invalid: false })
+	assert.equal(closeHasRemaining([row]), true)
+	assert.deepEqual(closeRowResult(row), { used: 45, writtenOff: 45, keptInUnit: 5, invalid: false })
 	assert.deepEqual(closePayload([row]), [{ deliverable_row: "d1", remaining: 5 }])
-	// After 5 kg was transferred out, balance_at_unit is 12; keeping 2 kg remaining means 10 written off, 13 used, 7 back to pending.
-	assert.deepEqual(closeRowResult({ delivered: 20, used_in_entries: 3, balance_at_unit: 12, remaining: 2 }), { used: 13, writtenOff: 10, backToPending: 7, invalid: false })
-	assert.equal(closeRowResult({ ...row, remaining: 17 }).invalid, false)
-	assert.equal(closeRowResult({ ...row, remaining: 18 }).invalid, true)
+	// When 45 kg was already used in entries (5 kg balance at unit) and 5 kg remains, written off is 0 and 5 kg stays.
+	assert.deepEqual(closeRowResult({ delivered: 50, used_in_entries: 45, balance_at_unit: 5, remaining: 5 }), { used: 45, writtenOff: 0, keptInUnit: 5, invalid: false })
+	assert.equal(closeRowResult({ ...row, remaining: 51 }).invalid, true)
 	assert.equal(closeRowResult({ ...row, remaining: -1 }).invalid, true)
 	const { readFileSync } = await import("node:fs")
 	const dialog = readFileSync(new URL("../src/departments/cutting/simple/SimpleCloseDialog.vue", import.meta.url), "utf8")
 	assert.match(dialog, /<th class="erp-number">Remaining stock<\/th>/)
 	assert.match(dialog, /v-model="row\.remaining"/)
+	assert.match(dialog, /No Stock Reduce will be checked/)
+	const editor = readFileSync(new URL("../src/departments/fabric-store/WorkOrderEditor.vue", import.meta.url), "utf8")
+	const overview = readFileSync(new URL("../src/departments/fabric-store/WorkOrderOverview.vue", import.meta.url), "utf8")
+	const actionPanel = readFileSync(new URL("../src/departments/fabric-store/WorkOrderActionPanel.vue", import.meta.url), "utf8")
+	assert.doesNotMatch(editor, /wo-no-stock-reduce/)
+	assert.match(overview, /"no_stock_reduce"/)
+	assert.doesNotMatch(actionPanel, /draft\.no_stock_reduce/)
 })
 
 test("Simple Cutting owns dedicated Work Order, Delivery Challan and GRN components and routes", async () => {
@@ -466,4 +474,60 @@ test("Prev and Next document navigation works inside Work Orders, Lots, DCs and 
 	assert.match(inlineNav, /doctype:\s*\{\s*type:\s*String/)
 	assert.match(fabricDoc, /:doctype="doctype"/)
 	assert.match(simpleLot, /doctype="SD YRP Lot" navigation-scope="simple_lots"/)
+})
+
+test("Simple Cutting enables Secondary UOM across workspaces, popups and tables only for Manage Stock UOM items", async () => {
+	const { readFileSync } = await import("node:fs")
+	const { hasManagedSecondaryUom, lotTransferPayload, lotTransferRows, accessoryGrid, accessoryPayload, reduceStockPreview } = await import("../src/departments/cutting/simple/simpleCutting.js")
+	const { setSecondaryEntries } = await import("../src/engine/stock/secondaryQuantities.js")
+
+	const managedRule = { uoms: ["Roll"], mandatory: ["Roll"], default: null, primary: "Roll" }
+	const defaultOnlyRule = { uoms: ["Roll"], mandatory: [], default: "Roll", primary: "Roll" }
+	assert.equal(hasManagedSecondaryUom({ secondary_uoms: managedRule }), true)
+	assert.equal(hasManagedSecondaryUom({ secondary_uoms: defaultOnlyRule }), false)
+	assert.equal(hasManagedSecondaryUom({ secondary_uoms: null }), false)
+
+	const serverTransfer = [
+		{ item: "Fabric-22", warehouse: "WH-1", received_type: "Accepted", qty: 12, uom: "Kg", secondary_uoms: managedRule, secondary_balances: [{ uom: "Roll", qty: 3 }] },
+		{ item: "Trim-1", warehouse: "WH-1", received_type: "Accepted", qty: 5, uom: "Nos", secondary_uoms: null, secondary_balances: [] },
+	]
+	const transferDraft = lotTransferRows(serverTransfer)
+	assert.deepEqual(transferDraft[0].secondary_quantities, [{ uom: "Roll", qty: 3 }])
+	assert.equal(transferDraft[1].secondary_quantities, undefined)
+	const payload = lotTransferPayload(transferDraft, serverTransfer)
+	assert.deepEqual(payload[0].secondary_quantities, [{ uom: "Roll", qty: 3 }])
+	assert.equal("secondary_quantities" in payload[1], false)
+
+	const accSections = accessoryGrid(
+		[{ item_variant: "Fabric-22", item: "Fabric", attributes: { Size: "M" }, set_combination: "{}", qty: 10, uom: "Kg", secondary_uoms: managedRule }],
+		"Size",
+	)
+	accSections[0].lines[0].cells.M.qty = 10
+	setSecondaryEntries(accSections[0].lines[0].cells.M, [{ uom: "Roll", qty: 2 }])
+	const accPayload = accessoryPayload(accSections)
+	assert.deepEqual(accPayload[0].secondary_quantities, [{ uom: "Roll", qty: 2 }])
+
+	const reduceRows = [
+		{ item: "Fabric-22", lot: "LOT-1", qty: 10, uom: "Kg", secondary_uoms: managedRule, secondary_quantities: [{ uom: "Roll", qty: 2 }] },
+		{ item: "Fabric-22", lot: "LOT-2", qty: 5, uom: "Kg", secondary_uoms: managedRule, secondary_quantities: [{ uom: "Roll", qty: 1 }] },
+	]
+	const preview = reduceStockPreview(reduceRows, "Fabric-22")
+	assert.equal(preview.secondaryTotalDisplay, "3 Roll")
+
+	for (const rel of [
+		"../src/departments/cutting/simple/SimpleDeliveryChallanWorkspace.vue",
+		"../src/departments/cutting/simple/SimpleGoodsReceivedNoteWorkspace.vue",
+		"../src/departments/cutting/simple/SimpleDeliverablesGrid.vue",
+		"../src/departments/cutting/simple/SimpleLotTransferDialog.vue",
+		"../src/departments/cutting/simple/SimpleFabricRows.vue",
+		"../src/departments/cutting/simple/SimpleReduceStockDialog.vue",
+		"../src/departments/cutting/compacting/CompactingDeliverablesMatrix.vue",
+	]) {
+		const source = readFileSync(new URL(rel, import.meta.url), "utf8")
+		assert.match(source, /SecondaryQtyInputs/, rel)
+		assert.match(source, /mandatory/, rel)
+	}
+	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleCloseDialog.vue", import.meta.url), "utf8"), /secondary_balance_display/)
+	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleLotSummary.vue", import.meta.url), "utf8"), /secondary_qty_display/)
+	assert.match(readFileSync(new URL("../src/departments/cutting/simple/SimpleEntriesTable.vue", import.meta.url), "utf8"), /fabric_secondary_display/)
 })
