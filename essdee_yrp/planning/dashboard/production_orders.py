@@ -29,6 +29,13 @@ def get_iso_date(value):
 	return str(value) if value else None
 
 
+def get_iso_time(value):
+	if value is None or value == "":
+		return None
+	text = str(value)
+	return f"0{text}" if len(text) >= 7 and text[1] == ":" else text
+
+
 def get_lots(production_orders):
 	"""Open SD YRP Lot rows of these PPOs, readable by the user."""
 	if not production_orders:
@@ -202,7 +209,7 @@ def get_lots_with_work_orders(lot_names):
 
 
 def _latest_lot_documents_by_process(doctype, lot_names, *, non_return_only=False):
-	"""{lot: {process_name: (recency_rank, {name, posting_date, process_name})}} for submitted readable docs.
+	"""{lot: {process_name: (recency_rank, {name, posting_date, posting_time, process_name})}} for submitted non-rework readable docs.
 
 	Picks the single most recent document per `(lot, process_name)` inside SQL using a window function so
 	the Dashboard does not transfer every historical DC and GRN of all open lots into Python.
@@ -213,12 +220,14 @@ def _latest_lot_documents_by_process(doctype, lot_names, *, non_return_only=Fals
 	conditions = ["lot in %(names)s", "docstatus = 1"]
 	if non_return_only:
 		conditions.append("ifnull(is_return, 0) = 0")
+	if frappe.db.has_column(doctype, "is_rework"):
+		conditions.append("ifnull(is_rework, 0) = 0")
 	match_conditions = DatabaseQuery(doctype).build_match_conditions(as_condition=True)
 	if match_conditions:
 		conditions.append(f"({match_conditions})")
 	where_sql = " and ".join(conditions)
 	rows = frappe.db.sql(
-		f"""select name, lot, posting_date, process_name
+		f"""select name, lot, posting_date, posting_time, process_name
 		from (
 			select name, lot, posting_date, posting_time, creation, process_name,
 				row_number() over (
@@ -244,6 +253,7 @@ def _latest_lot_documents_by_process(doctype, lot_names, *, non_return_only=Fals
 			{
 				"name": row["name"],
 				"posting_date": get_iso_date(row.get("posting_date")),
+				"posting_time": get_iso_time(row.get("posting_time")),
 				"process_name": process or None,
 			},
 		)
@@ -251,13 +261,126 @@ def _latest_lot_documents_by_process(doctype, lot_names, *, non_return_only=Fals
 
 
 def get_latest_delivery_challans_by_process(lot_names):
-	"""{lot: {process_name: (rank, doc)}} of the latest submitted Delivery Challan per lot & process."""
+	"""{lot: {process_name: (rank, doc)}} of the latest submitted non-rework Delivery Challan per lot & process."""
 	return _latest_lot_documents_by_process(DELIVERY_CHALLAN, lot_names)
 
 
 def get_latest_goods_received_notes_by_process(lot_names):
-	"""{lot: {process_name: (rank, doc)}} of the latest submitted non-return GRN per lot & process."""
+	"""{lot: {process_name: (rank, doc)}} of the latest submitted non-return, non-rework GRN per lot & process."""
 	return _latest_lot_documents_by_process(GOODS_RECEIVED_NOTE, lot_names, non_return_only=True)
+
+
+def get_latest_purchase_order_grns(lot_names, qualifying_pos_by_lot=None):
+	"""{lot: {name, posting_date, posting_time, process_name}} of the latest submitted non-return PO GRN per lot.
+
+	Matches both single-lot GRNs (header `lot`) and multi-lot GRNs (child `YRP Goods Received Note Item.lot` when
+	header `lot` is NULL). When `qualifying_pos_by_lot` is provided, restricts to each lot's qualifying yarn/fabric POs.
+	"""
+	names = list(dict.fromkeys(name for name in lot_names if name))
+	if not names or not frappe.has_permission(GOODS_RECEIVED_NOTE, "read"):
+		return {}
+	lot_set = set(names)
+	conditions = [
+		"`tabYRP Goods Received Note`.docstatus = 1",
+		"ifnull(`tabYRP Goods Received Note`.is_return, 0) = 0",
+		"`tabYRP Goods Received Note`.against = 'Purchase Order'",
+	]
+	if frappe.db.has_column(GOODS_RECEIVED_NOTE, "is_rework"):
+		conditions.append("ifnull(`tabYRP Goods Received Note`.is_rework, 0) = 0")
+	match_conditions = DatabaseQuery(GOODS_RECEIVED_NOTE).build_match_conditions(as_condition=True)
+	if match_conditions:
+		conditions.append(f"({match_conditions})")
+	has_item_lot = frappe.db.has_column("YRP Goods Received Note Item", "lot")
+	if has_item_lot:
+		conditions.append(
+			"(`tabYRP Goods Received Note`.lot in %(names)s or `tabYRP Goods Received Note Item`.lot in %(names)s)"
+		)
+		join_sql = (
+			"left join `tabYRP Goods Received Note Item` "
+			"on `tabYRP Goods Received Note Item`.parent = `tabYRP Goods Received Note`.name "
+			"and `tabYRP Goods Received Note Item`.parenttype = 'YRP Goods Received Note'"
+		)
+		lot_select = (
+			"coalesce(nullif(`tabYRP Goods Received Note Item`.lot, ''), `tabYRP Goods Received Note`.lot) as resolved_lot"
+		)
+	else:
+		conditions.append("`tabYRP Goods Received Note`.lot in %(names)s")
+		join_sql = ""
+		lot_select = "`tabYRP Goods Received Note`.lot as resolved_lot"
+	where_sql = " and ".join(conditions)
+	rows = frappe.db.sql(
+		f"""select distinct
+			`tabYRP Goods Received Note`.name,
+			`tabYRP Goods Received Note`.against_id,
+			`tabYRP Goods Received Note`.posting_date,
+			`tabYRP Goods Received Note`.posting_time,
+			`tabYRP Goods Received Note`.creation,
+			{lot_select}
+		from `tabYRP Goods Received Note`
+		{join_sql}
+		where {where_sql}
+		order by `tabYRP Goods Received Note`.posting_date desc,
+			`tabYRP Goods Received Note`.posting_time desc,
+			`tabYRP Goods Received Note`.creation desc,
+			`tabYRP Goods Received Note`.name desc""",
+		{"names": tuple(names)},
+		as_dict=True,
+	)
+	result = {}
+	for row in rows:
+		lot = row.get("resolved_lot")
+		if not lot or lot not in lot_set or lot in result:
+			continue
+		if qualifying_pos_by_lot is not None:
+			allowed = qualifying_pos_by_lot.get(lot) or set()
+			if row.get("against_id") not in allowed:
+				continue
+		result[lot] = {
+			"name": row["name"],
+			"posting_date": get_iso_date(row.get("posting_date")),
+			"posting_time": get_iso_time(row.get("posting_time")),
+			"process_name": None,
+		}
+	return result
+
+
+def get_latest_work_order_document(doctype, work_orders, *, non_return_only=False):
+	"""Most recent submitted non-rework DC or GRN linked directly to `work_orders`."""
+	names = list(dict.fromkeys(name for name in work_orders if name))
+	if not names or not frappe.has_permission(doctype, "read"):
+		return None
+	conditions = ["docstatus = 1"]
+	if doctype == DELIVERY_CHALLAN:
+		conditions.append("work_order in %(names)s")
+	else:
+		conditions.append("against = 'YRP Work Order'")
+		conditions.append("against_id in %(names)s")
+	if non_return_only:
+		conditions.append("ifnull(is_return, 0) = 0")
+	if frappe.db.has_column(doctype, "is_rework"):
+		conditions.append("ifnull(is_rework, 0) = 0")
+	match_conditions = DatabaseQuery(doctype).build_match_conditions(as_condition=True)
+	if match_conditions:
+		conditions.append(f"({match_conditions})")
+	where_sql = " and ".join(conditions)
+	rows = frappe.db.sql(
+		f"""select name, posting_date, posting_time, process_name
+		from `tab{doctype}`
+		where {where_sql}
+		order by posting_date desc, posting_time desc, creation desc, name desc
+		limit 1""",
+		{"names": tuple(names)},
+		as_dict=True,
+	)
+	if not rows:
+		return None
+	row = rows[0]
+	return {
+		"name": row["name"],
+		"posting_date": get_iso_date(row.get("posting_date")),
+		"posting_time": get_iso_time(row.get("posting_time")),
+		"process_name": row.get("process_name") or None,
+	}
 
 
 def get_delivery_challan_details(dc_names):
@@ -453,6 +576,7 @@ def get_time_and_action_summaries(against, against_ids):
 			"name": ta["name"],
 			"status": ta.get("status"),
 			"expected_delivery": get_iso_date(expected_delivery),
+			"expected_action": last_row["action"] if last_row else None,
 			"last_action": last_completed["action"] if last_completed else None,
 			"last_rescheduled_date": get_iso_date(last_completed.get("rescheduled_date"))
 			if last_completed
@@ -513,19 +637,132 @@ def get_ppo_items(production_orders):
 	return result
 
 
+def get_item_pieces_per_box(item_codes):
+	"""{item: (pieces_per_box, conversion)} from FG Item Master, Item custom_pieces_per_box, single approved IPD packing_combo, else Item Box UOM."""
+	codes = sorted({code for code in item_codes if code})
+	if not codes:
+		return {}
+	result = {}
+	if frappe.db.exists("DocType", "SD YRP FG Item Master"):
+		has_item_col = frappe.db.has_column("SD YRP FG Item Master", "item")
+		has_name1_col = frappe.db.has_column("SD YRP FG Item Master", "name1")
+		fields = ["name", "pcs_per_box"]
+		if has_item_col:
+			fields.append("item")
+		if has_name1_col:
+			fields.append("name1")
+		fg_rows = frappe.get_all(
+			"SD YRP FG Item Master",
+			filters={"name": ["in", codes], "pcs_per_box": [">", 0]},
+			fields=fields,
+			limit_page_length=0,
+		)
+		if has_item_col:
+			fg_rows.extend(
+				frappe.get_all(
+					"SD YRP FG Item Master",
+					filters={"item": ["in", codes], "pcs_per_box": [">", 0]},
+					fields=fields,
+					limit_page_length=0,
+				)
+			)
+		if has_name1_col:
+			fg_rows.extend(
+				frappe.get_all(
+					"SD YRP FG Item Master",
+					filters={"name1": ["in", codes], "pcs_per_box": [">", 0]},
+					fields=fields,
+					limit_page_length=0,
+				)
+			)
+		for row in fg_rows:
+			ppb = flt(row.get("pcs_per_box"))
+			if ppb <= 0:
+				continue
+			for key in (row.get("name"), row.get("item"), row.get("name1")):
+				if key in codes and key not in result:
+					result[key] = (ppb, "fg item master")
+
+	remaining = [code for code in codes if code not in result]
+	if remaining and frappe.db.has_column("Item", "custom_pieces_per_box"):
+		for row in frappe.get_all(
+			"Item",
+			filters={"name": ["in", remaining], "custom_pieces_per_box": [">", 0]},
+			fields=["name", "custom_pieces_per_box"],
+			limit_page_length=0,
+		):
+			ppb = flt(row.get("custom_pieces_per_box"))
+			if ppb > 0 and row.get("name") in remaining and row["name"] not in result:
+				result[row["name"]] = (ppb, "item master")
+
+	remaining = [code for code in codes if code not in result]
+	if not remaining:
+		return result
+	has_approval = frappe.db.has_column("YRP Item Production Detail", "approval_status")
+	ipd_filters = {"item": ["in", remaining], "packing_combo": [">", 0]}
+	if has_approval:
+		ipd_filters["approval_status"] = "Approved"
+	ipd_fields = ["item", "packing_combo", "approval_status"] if has_approval else ["item", "packing_combo"]
+	ipd_rows = frappe.get_all(
+		"YRP Item Production Detail",
+		filters=ipd_filters,
+		fields=ipd_fields,
+		limit_page_length=0,
+	)
+	combos_by_item = defaultdict(set)
+	for row in ipd_rows:
+		if has_approval and row.get("approval_status") != "Approved":
+			continue
+		combo = flt(row.get("packing_combo"))
+		if combo > 0:
+			combos_by_item[row.get("item")].add(combo)
+	for item in remaining:
+		combos = combos_by_item.get(item)
+		if combos and len(combos) == 1:
+			result[item] = (next(iter(combos)), "packing combo")
+
+	remaining = [code for code in codes if code not in result]
+	if remaining:
+		for row in frappe.get_all(
+			"UOM Conversion Detail",
+			filters={
+				"parenttype": "Item",
+				"parent": ["in", remaining],
+				"uom": "Box",
+				"conversion_factor": [">", 0],
+			},
+			fields=["parent", "conversion_factor"],
+			limit_page_length=0,
+		):
+			ppb = flt(row.get("conversion_factor"))
+			if ppb > 0 and row.get("parent") in remaining and row["parent"] not in result:
+				result[row["parent"]] = (ppb, "box uom")
+	return result
+
+
 def get_ordered_boxes(production_orders):
-	"""{PPO: {lot: boxes}} from YRP Production Ordered Detail, the PPO quantity each lot took."""
+	"""{PPO: {lot: boxes}} from YRP Production Ordered Detail, the PPO quantity each lot took.
+
+	Prefers variant-level rows (`item_variant` populated) over legacy summary rows (`item_variant` blank)
+	so a lot with both is never double-counted.
+	"""
 	if not production_orders:
 		return defaultdict(dict)
 	rows = frappe.db.sql(
-		"""select parent, ifnull(nullif(lot, ''), reference_name), sum(quantity)
+		"""select parent, ifnull(nullif(lot, ''), reference_name),
+			case when ifnull(item_variant, '')<>'' then 1 else 0 end as has_variant,
+			sum(quantity)
 		from `tabYRP Production Ordered Detail`
-		where parenttype=%(doctype)s and parent in %(names)s group by 1, 2""",
+		where parenttype=%(doctype)s and parent in %(names)s
+		group by 1, 2, 3""",
 		{"doctype": PPO, "names": tuple(production_orders)},
 	)
+	by_key = defaultdict(dict)
+	for ppo, lot, has_variant, boxes in rows:
+		by_key[(ppo, lot)][int(has_variant)] = flt(boxes)
 	result = defaultdict(dict)
-	for ppo, lot, boxes in rows:
-		result[ppo][lot] = flt(boxes)
+	for (ppo, lot), counts in by_key.items():
+		result[ppo][lot] = counts[1] if 1 in counts else counts.get(0, 0.0)
 	return result
 
 
@@ -538,23 +775,92 @@ def get_conversion(unit, pieces_per_box, combos):
 	return "packing combo" if combos == {pieces_per_box} else "lots' pieces per box"
 
 
-def get_ppo_quantity(boxes, lots, lot_quantities, ordered):
+def get_ppo_quantity(boxes, lots, lot_quantities, ordered, fallback_ppb=None):
 	"""{pieces_per_box, pieces, conversion, lot_shares} of one PPO over its open `lots`; pieces None when it cannot be converted."""
 	lot_pieces = sum(lot_quantities[lot["name"]] for lot in lots)
 	combos = {flt(lot.get("packing_combo")) for lot in lots if flt(lot.get("packing_combo"))}
 	pieces_per_box = ladder.get_pieces_per_box(
 		lot_pieces, sum(flt(lot.get("total_quantity")) for lot in lots), combos
 	)
+	fallback_conversion = None
+	if not pieces_per_box and fallback_ppb and flt(fallback_ppb[0]) > 0:
+		pieces_per_box, fallback_conversion = flt(fallback_ppb[0]), fallback_ppb[1]
 	pieces, unit = ladder.get_ppo_pieces(boxes, pieces_per_box, lot_pieces)
 	weights = {lot["name"]: ordered.get(lot["name"], 0.0) for lot in lots}
 	if not any(weights.values()):
 		weights = {lot["name"]: lot_quantities[lot["name"]] for lot in lots}
+	conversion = (
+		fallback_conversion
+		if fallback_conversion and unit != "pieces"
+		else get_conversion(unit, pieces_per_box, combos)
+	)
+	lot_shares = (
+		ladder.split_quantity(pieces, weights)
+		if pieces is not None
+		else dict.fromkeys(weights, None)
+	)
 	return {
 		"pieces_per_box": flt(pieces_per_box, 3) if pieces_per_box else None,
 		"pieces": flt(pieces, 3) if pieces is not None else None,
-		"conversion": get_conversion(unit, pieces_per_box, combos),
-		"lot_shares": ladder.split_quantity(pieces or 0.0, weights),
+		"conversion": conversion,
+		"lot_shares": lot_shares,
 	}
+
+
+def get_approved_ipd_combos(ipd_names):
+	"""{ipd_name: packing_combo} for approved YRP Item Production Details with packing_combo > 0."""
+	names = sorted({name for name in ipd_names if name})
+	if not names:
+		return {}
+	has_approval = frappe.db.has_column("YRP Item Production Detail", "approval_status")
+	ipd_filters = {"name": ["in", names], "packing_combo": [">", 0]}
+	if has_approval:
+		ipd_filters["approval_status"] = "Approved"
+	ipd_fields = ["name", "packing_combo", "approval_status"] if has_approval else ["name", "packing_combo"]
+	combos = {}
+	for row in frappe.get_all(
+		"YRP Item Production Detail",
+		filters=ipd_filters,
+		fields=ipd_fields,
+		limit_page_length=0,
+	):
+		if has_approval and row.get("approval_status") != "Approved":
+			continue
+		combo = flt(row.get("packing_combo"))
+		if combo > 0:
+			combos[row["name"]] = combo
+	return combos
+
+
+def resolve_fallback_pieces_per_box(orders, items_by_ppo):
+	"""{PPO: (pieces_per_box, conversion)} using FG Item Master -> Item master -> PPO approved IPD -> single approved IPD -> Box UOM."""
+	single_items = [
+		items_by_ppo[order["name"]]["item"]
+		for order in orders
+		if items_by_ppo[order["name"]].get("item") and "," not in items_by_ppo[order["name"]]["item"]
+	]
+	item_ppb = get_item_pieces_per_box(single_items) if single_items else {}
+	direct_ipd_names = [
+		order.get("production_detail")
+		for order in orders
+		if order.get("production_detail")
+		and (item_ppb.get(items_by_ppo[order["name"]].get("item")) or (None, None))[1]
+		not in ("fg item master", "item master")
+	]
+	ipd_combos = get_approved_ipd_combos(direct_ipd_names)
+	result = {}
+	for order in orders:
+		name = order["name"]
+		entry = item_ppb.get(items_by_ppo[name].get("item"))
+		if entry and entry[1] in ("fg item master", "item master"):
+			result[name] = entry
+			continue
+		direct_combo = flt(ipd_combos.get(order.get("production_detail")))
+		if direct_combo > 0:
+			result[name] = (direct_combo, "packing combo")
+		elif entry:
+			result[name] = entry
+	return result
 
 
 def get_ppo_details(production_orders, lots, lot_quantities):
@@ -565,15 +871,65 @@ def get_ppo_details(production_orders, lots, lot_quantities):
 	names = [row["name"] for row in production_orders]
 	items = get_ppo_items(names)
 	ordered_boxes = get_ordered_boxes(names)
+	missing_combo_ipds = sorted(
+		{
+			lot.get("production_detail")
+			for lot in lots
+			if not flt(lot.get("packing_combo")) and lot.get("production_detail")
+		}
+	)
+	lot_ipd_combos = (
+		dict(
+			frappe.get_all(
+				"YRP Item Production Detail",
+				filters={"name": ["in", missing_combo_ipds], "packing_combo": [">", 0]},
+				fields=["name", "packing_combo"],
+				as_list=True,
+				limit_page_length=0,
+			)
+		)
+		if missing_combo_ipds
+		else {}
+	)
 	by_ppo = defaultdict(list)
 	for lot in lots:
-		by_ppo[lot["production_order"]].append(lot)
+		enriched = (
+			{**lot, "packing_combo": flt(lot_ipd_combos[lot["production_detail"]])}
+			if not flt(lot.get("packing_combo")) and lot.get("production_detail") in lot_ipd_combos
+			else lot
+		)
+		by_ppo[lot["production_order"]].append(enriched)
 	result = {}
+	needs_fallback = []
 	for row in production_orders:
 		name = row["name"]
+		qty_info = get_ppo_quantity(items[name]["boxes"], by_ppo[name], lot_quantities, ordered_boxes[name])
 		result[name] = {
 			"delivery": get_iso_date(row.get("delivery_date")),
+			"location": row.get("location") or None,
 			**items[name],
-			**get_ppo_quantity(items[name]["boxes"], by_ppo[name], lot_quantities, ordered_boxes[name]),
+			**qty_info,
 		}
+		if by_ppo[name] and qty_info["pieces"] is None and flt(items[name].get("boxes")) > 0:
+			needs_fallback.append(row)
+	if needs_fallback:
+		fallbacks = resolve_fallback_pieces_per_box(needs_fallback, items)
+		for row in needs_fallback:
+			name = row["name"]
+			fallback = fallbacks.get(name)
+			if not fallback:
+				continue
+			qty_info = get_ppo_quantity(
+				items[name]["boxes"],
+				by_ppo[name],
+				lot_quantities,
+				ordered_boxes[name],
+				fallback_ppb=fallback,
+			)
+			result[name] = {
+				"delivery": get_iso_date(row.get("delivery_date")),
+				"location": row.get("location") or None,
+				**items[name],
+				**qty_info,
+			}
 	return result

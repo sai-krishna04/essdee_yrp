@@ -7,27 +7,11 @@ from frappe.model.document import Document
 
 class SDYRPCutter(Document):
 	def validate(self):
-		self.sync_employee_details()
-
-	def sync_employee_details(self):
-		if not self.get("employee"):
-			self.employee_name = None
-			self.branch = None
-			self.department = None
-			self.designation = None
-			return
-		emp = frappe.db.get_value(
-			"Employee",
-			self.employee,
-			["employee_name", "branch", "department", "designation"],
-			as_dict=True,
-		)
-		if not emp:
-			return
-		self.employee_name = emp.employee_name
-		self.branch = emp.branch
-		self.department = emp.department
-		self.designation = emp.designation
+		if self.employee:
+			emp_name = frappe.db.get_value("Employee", self.employee, "employee_name")
+			self.employee_name = emp_name or self.employee_name or self.employee
+		else:
+			self.employee_name = ""
 
 
 Cutter = SDYRPCutter

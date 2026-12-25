@@ -12,18 +12,21 @@
 					</div>
 				</header>
 				<section class="payroll-report__recent erp-card" aria-label="Recent payroll processes">
-					<h2>Recent payroll processes</h2>
+					<div class="payroll-report__recent-header">
+						<h2>Recent payroll processes</h2>
+						<Button label="View all" icon="pi pi-arrow-right" icon-pos="right" severity="secondary" text size="small" @click="router.push({ name: 'hr-payroll-process-list' })" />
+					</div>
 					<p v-if="recentError" class="payroll-report__muted">{{ recentError }}</p>
 					<p v-else-if="!recent.length" class="payroll-report__muted">No payroll processes yet.</p>
 					<div v-else class="payroll-report__recent-list">
 						<RouterLink v-for="process in recent" :key="process.name" class="payroll-report__recent-item" :to="{ name: 'hr-payroll-process-doc', params: { processId: process.name } }">
 							<span class="payroll-report__recent-name"><strong>{{ process.name }}</strong><Tag :value="process.status" :severity="STATUS_SEVERITY[process.status] || 'secondary'" /></span>
-							<span>{{ formatDate(process.from_date) }} → {{ formatDate(process.to_date) }} · {{ process.branch || "All units" }}</span>
+							<span>{{ formatDate(process.from_date) }} → {{ formatDate(process.to_date) }} · {{ process.branch || "All units" }}<template v-if="process.employment_type"> · {{ process.employment_type }}</template></span>
 							<span class="payroll-report__muted">{{ process.total_employees || 0 }} employees · {{ formatMoney(process.total_net) }}</span>
 						</RouterLink>
 					</div>
 				</section>
-				<ReportShell title="Weekly Employee Report" :loading="running" :generated="generated" :error="reportError" :has-results="rows.length > 0" @generate="generate" @reset="reset">
+				<ReportShell title="Weekly Employee Report" :loading="running" :generated="generated" :error="reportError" :has-results="rows.length > 0" :actions="reportMenuActions" @generate="generate" @reset="reset">
 					<template #filters>
 						<DateField v-model="filters.from_date" label="From Date" required @pointerdown.capture="openCalendarBelow" />
 						<DateField v-model="filters.to_date" label="To Date" required @pointerdown.capture="openCalendarBelow" />
@@ -50,7 +53,7 @@
 				</ReportShell>
 			</template>
 		</div>
-		<PayrollStartDialog v-model:visible="startVisible" :initial="startFormFromFilters(generatedFilters || {})" :employee-count="rows.length" />
+		<PayrollStartDialog v-model:visible="startVisible" :initial="startFormFromFilters(generatedFilters || {})" :employee-count="rows.length" :employees="reportEmployees" />
 	</DepartmentPage>
 </template>
 
@@ -61,7 +64,7 @@ import Select from "primevue/select"
 import Skeleton from "primevue/skeleton"
 import Tag from "primevue/tag"
 import { computed, onMounted, reactive, ref, shallowRef, watch } from "vue"
-import { RouterLink, useRoute } from "vue-router"
+import { RouterLink, useRoute, useRouter } from "vue-router"
 
 import { getHrCapabilities } from "../../../api/hr.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
@@ -76,14 +79,16 @@ import { formatMoney } from "./payrollRules.js"
 import { cellAlign, cellTypeClass } from "../../../composables/reportColumns.js"
 import { useIncrementalRows } from "../../../composables/useIncrementalRows.js"
 import { useInlineFilters } from "../../../composables/useInlineFilters.js"
-import { listRecentProcesses, runWeeklyEmployeeReport, searchPayrollLink } from "./payrollApi.js"
+import { exportPayrollProcessExcel, listRecentProcesses, runWeeklyEmployeeReport, searchPayrollLink } from "./payrollApi.js"
 import PayrollStartDialog from "./PayrollStartDialog.vue"
 import {
-	DAY_WISE, DAY_WISE_CHECKS, LINK_FILTERS, REPORT_VIEWS, STATUS_OPTIONS, STATUS_SEVERITY, cellText, defaultReportFilters,
-	normalizeReportResult, reportFiltersFromQuery, reportRequestFilters, startFormFromFilters, validateReportFilters,
+	DAY_WISE, DAY_WISE_CHECKS, LINK_FILTERS, REPORT_VIEWS, STATUS_OPTIONS, STATUS_SEVERITY, buildWeeklyReportExportRows,
+	cellText, defaultReportFilters, normalizeReportResult, reportFiltersFromQuery, reportRequestFilters,
+	startFormFromFilters, validateReportFilters, weeklyReportExportTitle,
 } from "./weeklyReport.js"
 
 const route = useRoute()
+const router = useRouter()
 const CALENDAR_ROOM = 340
 const loading = ref(true)
 const loadError = ref("")
@@ -93,16 +98,26 @@ const recentError = ref("")
 const startVisible = ref(false)
 const filters = reactive({ ...defaultReportFilters(), ...reportFiltersFromQuery(route.query) })
 const running = ref(false)
+const exporting = ref(false)
 const generated = ref(false)
 const generatedFilters = ref(null)
 const reportError = ref("")
 const result = shallowRef({ columns: [], rows: [] })
 const columns = computed(() => result.value.columns)
 const rows = computed(() => result.value.rows)
+const reportEmployees = computed(() => [...new Set(rows.value.map((row) => row.employee).filter(Boolean))])
 const canStart = computed(() => generated.value && rows.value.length > 0)
 
 const cellValue = (row, column) => row[column.fieldname]
 const inlineFilter = useInlineFilters(rows, columns, { cellValue, cellText: (row, column) => cellText(cellValue(row, column), column) })
+const reportMenuActions = computed(() => [
+	{
+		label: exporting.value ? "Exporting..." : "Export Excel",
+		icon: "pi pi-file-excel",
+		disabled: running.value || exporting.value || !generated.value || !inlineFilter.filteredRows.value.length,
+		command: () => exportExcel(),
+	},
+])
 const { renderedRows, unrenderedCount, sentinel: moreRowsSentinel, renderMoreRows } = useIncrementalRows(inlineFilter.filteredRows, {
 	resetOn: [rows, inlineFilter.keywords],
 })
@@ -124,7 +139,7 @@ async function load() {
 async function loadRecent() {
 	recentError.value = ""
 	try {
-		recent.value = await listRecentProcesses()
+		recent.value = await listRecentProcesses({ limit: 5 })
 	} catch (reason) {
 		recentError.value = reason?.message || "Unable to load recent payroll processes."
 	}
@@ -141,23 +156,48 @@ async function preselectCompany() {
 	if (companies.length === 1 && !filters.company) filters.company = companies[0].name
 }
 
+let reportSeq = 0
+
 async function generate() {
 	reportError.value = validateReportFilters(filters)
 	if (reportError.value || running.value) return
+	const seq = ++reportSeq
 	running.value = true
 	try {
 		const used = { ...filters }
-		result.value = normalizeReportResult(await runWeeklyEmployeeReport(reportRequestFilters(used)))
+		const data = normalizeReportResult(await runWeeklyEmployeeReport(reportRequestFilters(used)))
+		if (seq !== reportSeq) return
+		result.value = data
 		generatedFilters.value = used
 		generated.value = true
 	} catch (reason) {
-		reportError.value = reason?.message || "Unable to generate the Weekly Employee Report."
+		if (seq === reportSeq) {
+			reportError.value = reason?.message || "Unable to generate the Weekly Employee Report."
+		}
 	} finally {
-		running.value = false
+		if (seq === reportSeq) running.value = false
+	}
+}
+
+async function exportExcel() {
+	const exportSourceRows = inlineFilter.filteredRows.value
+	if (exporting.value || !generated.value || !exportSourceRows.length || !columns.value.length) return
+	exporting.value = true
+	reportError.value = ""
+	try {
+		const title = weeklyReportExportTitle(generatedFilters.value || filters)
+		const exportRows = buildWeeklyReportExportRows(columns.value, exportSourceRows)
+		await exportPayrollProcessExcel(title, exportRows)
+	} catch (reason) {
+		reportError.value = reason?.message || "Unable to export the Weekly Employee Report."
+	} finally {
+		exporting.value = false
 	}
 }
 
 function reset() {
+	reportSeq++
+	running.value = false
 	const company = filters.company
 	Object.assign(filters, defaultReportFilters(), { company })
 	result.value = { columns: [], rows: [] }
@@ -192,6 +232,7 @@ function openCalendarBelow(event) {
 .payroll-report__title h1 { margin: 0; font-size: var(--erp-font-size-title, 1.25rem); }
 .payroll-report__title p { margin: 0; color: var(--erp-text-muted); font-size: var(--erp-font-size-caption); }
 .payroll-report__recent { display: grid; gap: var(--erp-space-2); padding: var(--erp-space-3); }
+.payroll-report__recent-header { display: flex; align-items: center; justify-content: space-between; gap: var(--erp-space-2); }
 .payroll-report__recent h2 { margin: 0; font-size: var(--erp-font-size-body); font-weight: 700; }
 .payroll-report__recent-list { display: flex; gap: var(--erp-space-2); overflow-x: auto; padding-bottom: 2px; }
 .payroll-report__recent-item { display: grid; flex: 0 0 auto; gap: 4px; min-width: 15rem; padding: 10px 12px; border: 1px solid var(--erp-border); border-radius: var(--erp-control-radius); color: var(--erp-text); font-size: var(--erp-font-size-caption); text-decoration: none; }

@@ -21,7 +21,7 @@ export const LINK_FILTERS = [
 	{ fieldname: "employee", label: "Employee", doctype: "Employee" },
 	{ fieldname: "shift", label: "Shift", doctype: "Shift Type" },
 ]
-const QUERY_FIELDS = ["from_date", "to_date", "company", "branch", "employment_type"]
+const QUERY_FIELDS = ["from_date", "to_date", "company", "branch", "employment_type", "department", "shift", "employee"]
 export const STATUS_SEVERITY = {
 	Draft: "danger", "PF Pending": "warn", "PF Approved": "info", Review: "contrast", Submitted: "success", Cancelled: "secondary",
 }
@@ -82,6 +82,32 @@ export function cellText(value, column) {
 	return stockCellValue(value, column)
 }
 
+const NUMERIC_EXPORT_TYPES = new Set(["Currency", "Float", "Int", "Percent"])
+
+export function weeklyReportExportTitle(filters = {}) {
+	const parts = ["Weekly Employee Report"]
+	if (filters.select) parts.push(filters.select)
+	if (filters.from_date && filters.to_date) parts.push(`${filters.from_date} to ${filters.to_date}`)
+	return parts.join(" - ")
+}
+
+export function buildWeeklyReportExportRows(columns = [], rows = []) {
+	const header = columns.map((column) => column.label || column.fieldname || "")
+	const body = (rows || []).map((row) =>
+		columns.map((column) => {
+			const raw = row?.[column.fieldname]
+			if (raw === null || raw === undefined || raw === "") return ""
+			if (NUMERIC_EXPORT_TYPES.has(column.fieldtype)) {
+				const num = Number(raw)
+				return Number.isFinite(num) ? num : String(raw)
+			}
+			if (typeof raw === "string" && /<[a-z/]/i.test(raw)) return plainTextFromHtml(raw)
+			return String(raw)
+		}),
+	)
+	return [header, ...body]
+}
+
 export function startFormFromFilters(filters) {
 	return {
 		fromDate: filters.from_date || "",
@@ -89,6 +115,9 @@ export function startFormFromFilters(filters) {
 		company: filters.company || "",
 		branch: filters.branch || "",
 		employmentType: filters.employment_type || "",
+		department: filters.department || "",
+		shift: filters.shift || "",
+		employee: filters.employee || "",
 		employeeStatus: filters.status || "",
 	}
 }

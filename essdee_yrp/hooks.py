@@ -34,6 +34,9 @@ yrp_ui_actions = [
 yrp_stock_item_entry_fields = ["essdee_yrp.stock_item_extensions.get_entry_fields"]
 yrp_rework_received_type = ["essdee_yrp.rework_work_order.is_rework_received_type"]
 yrp_job_worker_stock_variant = ["essdee_yrp.finishing.loose_piece.get_loose_piece_stock_variant"]
+valuation_cancel_adjustments = [
+	"essdee_yrp.work_order_close_stock_entries.handle_work_order_close_cancel",
+]
 # Documents whose fields scope attribute Links on rows that reference them.
 yrp_attribute_link_context = {"lot": "SD YRP Lot", "cutting_plan": "SD YRP Cutting Plan"}
 
@@ -271,6 +274,9 @@ yrp_web_doctype_catalog = [
 	"SD YRP Sewing NPT Log",
 	"SD YRP Hourly Operator Entry",
 	"SD YRP Checker Performance Entry",
+	"SD YRP Work Entry",
+	"SD YRP Work Entry Item Rate",
+	"SD YRP Work Entry Operation",
 ]
 
 # /web department workspaces a YRP UI Layout may select (Registered Experience).
@@ -638,6 +644,7 @@ doc_events = {
 		"on_update": [
 			"essdee_yrp.ipd_validations.on_update",
 			"essdee_yrp.garment_bom_matrix.clear_generated_matrices",
+			"essdee_yrp.garment_work_order.regenerate_approved_ipd_matrices_on_update",
 			"essdee_yrp.fabric_ipd.sync_fabric_process_matrices",
 			# order matters: the plan solver reads the matrices rebuilt above
 			"essdee_yrp.fabric_plan.on_ipd_update",

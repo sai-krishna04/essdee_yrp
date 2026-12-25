@@ -83,3 +83,62 @@ class TestCutterFilter(UnitTestCase):
 			validate_cutter_for_unit("Cutter A", supplier="SUP-1")
 			with self.assertRaises(frappe.ValidationError):
 				validate_cutter_for_unit("Cutter B", supplier="SUP-1")
+
+	def test_get_cutter_records_uses_only_available_cutter_fields_and_live_employee_mapping(self):
+		from essdee_yrp.cutter_filter import get_cutter_records
+
+		class _CutterMeta:
+			def has_field(self, fieldname):
+				return fieldname in {"cutter", "piece_rate", "employee", "employee_name"}
+
+		cutter_rows = [
+			frappe._dict(name="Cutter A", employee="EMP-001", employee_name="Alice"),
+			frappe._dict(name="Cutter B", employee="EMP-002", employee_name="Bob"),
+			frappe._dict(name="Cutter Left", employee="EMP-003", employee_name="Charlie"),
+		]
+		emp_rows = [
+			frappe._dict(
+				name="EMP-001",
+				employee_name="Alice",
+				branch="Chengapalli",
+				department="Cutting - EKMPL",
+				designation="Cutter",
+				status="Active",
+			),
+			frappe._dict(
+				name="EMP-002",
+				employee_name="Bob",
+				branch="Kunnathur",
+				department="Cutting - EKMPL",
+				designation="Cutter",
+				status="Active",
+			),
+			frappe._dict(
+				name="EMP-003",
+				employee_name="Charlie",
+				branch="Chengapalli",
+				department="Cutting - EKMPL",
+				designation="Cutter",
+				status="Left",
+			),
+		]
+
+		def fake_get_all(doctype, *args, **kwargs):
+			if doctype == "SD YRP Cutter":
+				self.assertEqual(kwargs.get("fields"), ["name", "employee", "employee_name"])
+				return cutter_rows
+			if doctype == "Employee":
+				return emp_rows
+			return []
+
+		with (
+			patch("essdee_yrp.cutter_filter.frappe.get_meta", return_value=_CutterMeta()),
+			patch("essdee_yrp.cutter_filter.frappe.get_all", side_effect=fake_get_all),
+		):
+			records = get_cutter_records()
+
+		self.assertEqual([r["name"] for r in records], ["Cutter A", "Cutter B"])
+		self.assertEqual(records[0]["branch"], "Chengapalli")
+		self.assertEqual(records[1]["branch"], "Kunnathur")
+		chengapalli = filter_cutters_for_unit(records, cutting_location="Chengapalli Cutting")
+		self.assertEqual([r["name"] for r in chengapalli], ["Cutter A"])
