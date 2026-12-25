@@ -206,6 +206,7 @@ def get_delivery_challan_defaults(
 			# operator deliberately selects them on the Desk form.
 			"from_location": "",
 			"from_warehouse": "",
+			"work_order_delivery_location": doc.delivery_location or "",
 			"from_address": doc.delivery_address,
 			"from_address_details": doc.delivery_address_details,
 			"supplier_address": doc.supplier_address,

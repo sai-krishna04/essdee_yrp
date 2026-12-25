@@ -43,7 +43,7 @@
 				<section class="work-order-editor__section work-order-editor__entry-card">
 					<header><div><span>Route</span><h2>Supplier & delivery</h2></div><small>Choose the job worker and both addresses.</small></header>
 					<div class="work-order-editor__fields">
-						<LinkField :model-value="form.supplier" :label="fieldLabel('supplier', 'Supplier')" doctype="Supplier" :required="isRequired('supplier')" show-clear :disabled="busy || isReadOnly('supplier')" @update:model-value="changeSupplier" />
+						<LinkField :model-value="form.supplier" :label="fieldLabel('supplier', 'Supplier')" doctype="Supplier" apply-supplier-preference :required="isRequired('supplier')" show-clear :disabled="busy || isReadOnly('supplier')" @update:model-value="changeSupplier" />
 						<LinkField v-model="form.supplier_address" :label="fieldLabel('supplier_address', 'Supplier address')" doctype="Address" :required="isRequired('supplier_address')" :search-handler="searchSupplierAddresses" show-clear :disabled="busy || isReadOnly('supplier_address') || !form.supplier" @update:model-value="markDirty" />
 						<LinkField :model-value="form.delivery_location" :value-label="form.delivery_location_name" :label="fieldLabel('delivery_location', 'Delivery location')" doctype="Supplier" :required="isRequired('delivery_location')" show-clear :disabled="busy || isReadOnly('delivery_location')" @update:model-value="changeDeliveryLocation" />
 						<LinkField v-model="form.delivery_address" :label="fieldLabel('delivery_address', 'Delivery address')" doctype="Address" :required="isRequired('delivery_address')" :search-handler="searchDeliveryAddresses" show-clear :disabled="busy || isReadOnly('delivery_address') || !form.delivery_location" @update:model-value="markDirty" />
@@ -278,8 +278,8 @@ async function applyNewDefaults() {
 	Object.assign(form, withNewDocumentDefaults(form, plain))
 	for (const [fieldname, value] of Object.entries({ process_name, lot })) if (isEmpty(fieldname, value)) await applySourceChange(fieldname, value)
 	if (isEmpty("item", item) && (selectionContext.value.options || []).some((row) => row.item === item)) applyItemChange(item)
-	const defaultSupplier = supplier || getDefaultFromSupplier()
-	for (const [fieldname, value] of Object.entries({ supplier: defaultSupplier, delivery_location })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
+	const defaultDeliveryLocation = delivery_location || getDefaultFromSupplier()
+	for (const [fieldname, value] of Object.entries({ supplier, delivery_location: defaultDeliveryLocation })) if (isEmpty(fieldname, value)) await changeParty(fieldname, value)
 }
 function markDirty() { if (!loading.value) dirty.value = true }
 function changePlannedEndDate(value) { applyPlannedEndDate(form, value); markDirty() }

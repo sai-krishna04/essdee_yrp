@@ -36,7 +36,7 @@
 					<section class="bulk-card">
 						<header><div><span>Route</span><h2>Supplier</h2></div><small>One job worker receives every lot.</small></header>
 						<div class="bulk-card__fields">
-							<LinkField :model-value="form.supplier" :value-label="savedTitle('supplier', 'supplier_name')" label="Supplier *" doctype="Supplier" :disabled="locked" :allow-create="false" show-clear class="bulk-card__wide" @update:model-value="changeSupplier" />
+							<LinkField :model-value="form.supplier" :value-label="savedTitle('supplier', 'supplier_name')" label="Supplier *" doctype="Supplier" apply-supplier-preference :disabled="locked" :allow-create="false" show-clear class="bulk-card__wide" @update:model-value="changeSupplier" />
 							<LinkField v-model="form.supplier_address" label="Supplier Address" doctype="Address" :search-handler="searchSupplierAddresses" :disabled="locked || !form.supplier" show-clear class="bulk-card__wide" @update:model-value="markDirty" />
 						</div>
 					</section>
@@ -199,13 +199,9 @@ async function load() {
 	loading.value = true; loadError.value = ""; precheck.value = false
 	try {
 		apply(await getBulkWorkOrderEditor(name.value))
-		if (!name.value && !form.supplier) {
+		if (!name.value && !form.source_location) {
 			const mapped = getDefaultFromSupplier()
-			if (mapped) {
-				form.supplier = mapped
-				const defaults = await getBulkLocationDefaults(mapped).catch(() => null)
-				if (form.supplier === mapped && !form.supplier_address && defaults?.address) form.supplier_address = defaults.address
-			}
+			if (mapped) await changeSource(mapped).catch(() => null)
 		}
 		dirty.value = false
 	}

@@ -350,6 +350,7 @@ import { forgetAutofill } from "../../../composables/useSingleOptionAutofill.js"
 import { formatDisplayByFieldtype } from "../../../utils/dateFormat.js"
 import { attributeDisplay } from "../../../utils/attributeDisplay.js"
 import { withNewDocumentDefaults } from "../../../utils/newDocumentDefaults.js"
+import { getDefaultFromSupplier } from "../../../utils/supplierPreference.js"
 import { normaliseFrappeTime, hasDocumentDisplayValue, plainTextFromHtml } from "../../../utils/documentValues.js"
 import { getTableTotals } from "../../../engine/stock/deliveryChallanTotals.js"
 import FabricDocumentWorkspace from "../../fabric-store/FabricDocumentWorkspace.vue"
@@ -740,7 +741,11 @@ function applyWorkspace(nextWorkspace) {
 
 /** Fills the list's filter values into empty draft fields, with the same party follow-ups a field change runs. */
 function applyNewDefaults() {
-	const known = Object.fromEntries(Object.entries(props.newDefaults || {}).filter(([fieldname]) => fieldname in form))
+	const defaultDelivery = !form.delivery_location ? getDefaultFromSupplier() : ""
+	const known = {
+		...(defaultDelivery ? { delivery_location: defaultDelivery } : {}),
+		...Object.fromEntries(Object.entries(props.newDefaults || {}).filter(([fieldname]) => fieldname in form)),
+	}
 	const next = withNewDocumentDefaults(form, known)
 	const changed = Object.keys(known).filter((fieldname) => next[fieldname] !== form[fieldname])
 	Object.assign(form, next)

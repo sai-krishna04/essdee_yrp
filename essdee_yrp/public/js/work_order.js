@@ -856,17 +856,26 @@ function sync_expected_delivery_date(frm) {
 }
 
 function apply_work_order_delivery_location_preference(frm) {
-	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
-	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.delivery_location) return;
-	frm.set_query("delivery_location", () => ({
-		filters: { name: ["in", allowed] },
-	}));
+	const preferred = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(preferred) || !preferred.length) return;
+	if (frm.fields_dict?.supplier) {
+		frm.set_query("supplier", () => ({
+			filters: { name: ["in", preferred] },
+		}));
+	}
+	if (frm.fields_dict?.delivery_location) {
+		const own = Array.isArray(frappe.boot?.essdee_yrp_user_suppliers) ? frappe.boot.essdee_yrp_user_suppliers : [];
+		const allowedDelivery = [...new Set([...preferred, ...own])];
+		frm.set_query("delivery_location", () => ({
+			filters: { name: ["in", allowedDelivery] },
+		}));
+	}
 }
 
 function autofill_work_order_supplier_from_user_mapping(frm) {
-	if (!frm.is_new() || frm.doc.supplier || frm.__essdee_supplier_autofilled) return;
+	if (!frm.is_new() || frm.doc.delivery_location || frm.__essdee_delivery_location_autofilled) return;
 	const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
 	if (!mapped) return;
-	frm.__essdee_supplier_autofilled = true;
-	frm.set_value("supplier", mapped);
+	frm.__essdee_delivery_location_autofilled = true;
+	frm.set_value("delivery_location", mapped);
 }

@@ -492,8 +492,17 @@ function configure_bundle_return(frm) {
 }
 
 function apply_delivery_location_supplier_preference(frm) {
-	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
-	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.delivery_location) return;
+	if (frm.is_new() && !frm.doc.delivery_location && !frm.__essdee_delivery_location_autofilled) {
+		const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
+		if (mapped) {
+			frm.__essdee_delivery_location_autofilled = true;
+			frm.set_value("delivery_location", mapped);
+		}
+	}
+	const preferred = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(preferred) || !preferred.length || !frm.fields_dict?.delivery_location) return;
+	const own = Array.isArray(frappe.boot?.essdee_yrp_user_suppliers) ? frappe.boot.essdee_yrp_user_suppliers : [];
+	const allowed = [...new Set([...preferred, ...own])];
 	frm.set_query("delivery_location", () => ({
 		filters: { name: ["in", allowed] },
 	}));

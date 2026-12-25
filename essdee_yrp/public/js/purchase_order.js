@@ -302,8 +302,17 @@ function sync_purchase_order_production_orders(frm) {
 }
 
 function apply_po_delivery_location_preference(frm) {
-	const allowed = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
-	if (!Array.isArray(allowed) || !allowed.length || !frm.fields_dict?.default_delivery_location) return;
+	if (frm.is_new() && !frm.doc.default_delivery_location && !frm.doc.deliver_to_supplier && !frm.__essdee_delivery_location_autofilled) {
+		const mapped = frappe.boot?.essdee_yrp_user_suppliers?.[0];
+		if (mapped) {
+			frm.__essdee_delivery_location_autofilled = true;
+			frm.set_value("default_delivery_location", mapped);
+		}
+	}
+	const preferred = frappe.boot?.essdee_yrp_supplier_preferences?.Supplier;
+	if (!Array.isArray(preferred) || !preferred.length || !frm.fields_dict?.default_delivery_location) return;
+	const own = Array.isArray(frappe.boot?.essdee_yrp_user_suppliers) ? frappe.boot.essdee_yrp_user_suppliers : [];
+	const allowed = [...new Set([...preferred, ...own])];
 	frm.set_query("default_delivery_location", () => ({
 		filters: {
 			is_company_location: frm.doc.deliver_to_supplier ? 0 : 1,

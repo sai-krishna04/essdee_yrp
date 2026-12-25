@@ -418,6 +418,29 @@ class TestFabricStoreDeliveryChallan(TestCase):
 		self.assertNotIn("markers", workspace["special_source"])
 		self.assertNotIn("CPM-SECRET", frappe.as_json(workspace["special_source"]))
 
+	def test_source_values_clears_stale_from_address_when_from_location_is_blank(self):
+		from essdee_yrp.fabric_store.documents.delivery_challan import _source_values
+
+		defaults = {
+			"work_order": "WO-1",
+			"from_location": "",
+			"from_warehouse": "",
+			"from_address": "STALE-WO-DELIVERY-BILLING",
+			"from_address_details": "Stale address",
+			"supplier": "Chengapalli Ironing Unit",
+			"supplier_address": "Chengapalli Ironing Unit-Billing",
+		}
+		values = _source_values(defaults, {"from_location": "Chengapalli Ironing Unit"})
+		self.assertEqual(values["from_location"], "")
+		self.assertEqual(values["from_address"], "")
+		self.assertEqual(values["from_address_details"], "")
+		self.assertEqual(values["supplier_address"], "Chengapalli Ironing Unit-Billing")
+
+		other = _source_values(defaults, {"from_location": "Chengapalli Cutting Unit"})
+		self.assertEqual(other["from_location"], "Chengapalli Cutting Unit")
+		self.assertEqual(other["from_address"], "")
+		self.assertEqual(other["from_address_details"], "")
+
 	def test_source_preview_uses_essdee_defaults_and_preserves_only_editable_headers(self):
 		defaults = {
 			"work_order": "WO-1",

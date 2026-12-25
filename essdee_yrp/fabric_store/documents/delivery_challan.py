@@ -766,9 +766,32 @@ def _source_values(defaults: Mapping, browser_values: Mapping | None = None) -> 
 	values = {
 		key: value
 		for key, value in defaults.items()
-		if key not in {"items", "item_details", "correction_items", "correction_item_details"}
+		if key
+		not in {
+			"items",
+			"item_details",
+			"correction_items",
+			"correction_item_details",
+			"work_order_delivery_location",
+		}
 	}
+	if not values.get("from_location"):
+		values["from_address"] = ""
+		values["from_address_details"] = ""
+	ignore_from_fields = bool(
+		browser_values
+		and values.get("supplier")
+		and browser_values.get("from_location") == values.get("supplier")
+		and not defaults.get("from_location")
+	)
 	for fieldname in _editable_header_fieldnames():
+		if ignore_from_fields and fieldname in {
+			"from_location",
+			"from_warehouse",
+			"from_address",
+			"from_address_details",
+		}:
+			continue
 		# A blank editor field must not erase the Work Order default.
 		if browser_values and browser_values.get(fieldname) not in (None, ""):
 			values[fieldname] = browser_values[fieldname]
@@ -965,6 +988,14 @@ def _new_delivery_challan_workspace(
 			),
 		},
 		"special_source": _special_source_context(special_source or doc),
+		"source_defaults": {
+			"from_location": (
+				special_source.get("work_order_delivery_location")
+				if isinstance(special_source, Mapping)
+				else ""
+			)
+			or "",
+		},
 		"item_groups": item_matrix,
 		"correction_item_groups": correction_matrix,
 	}

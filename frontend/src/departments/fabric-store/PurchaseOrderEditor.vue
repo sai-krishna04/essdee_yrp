@@ -160,6 +160,7 @@ import InlinePageNavigation from "../../components/navigation/InlinePageNavigati
 import { useLiveDocument } from "../../composables/useLiveDocument.js"
 import StockItemComposer from "../../components/stock/StockItemComposer.vue"
 import { withNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
+import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
 import PurchaseOrderProductionOrders from "./PurchaseOrderProductionOrders.vue"
 import { productionOrderNames, syncItemProductionOrderRows } from "./purchaseOrderProductionOrders.js"
 import { changePurchaseOrderDeliveryLocation } from "./purchaseOrderDelivery.js"
@@ -288,6 +289,10 @@ function applyEditor(loadedEditor) {
 	Object.assign(form, editor.value.values || {})
 	if (!props.name && !props.source?.duplicate_from) {
 		Object.assign(form, withNewDocumentDefaults(form, Object.fromEntries(Object.entries(props.newDefaults || {}).filter(([fieldname]) => fieldname in form))))
+		const defaultDelivery = !form.default_delivery_location && !form.deliver_to_supplier ? getDefaultFromSupplier() : ""
+		if (defaultDelivery) {
+			changePurchaseOrderDeliveryLocation(form, defaultDelivery).catch(() => null)
+		}
 	}
 	productionOrderBaseline.value = productionOrderNames(form.production_orders || [])
 	itemGroups.value = loadPurchaseOrderGroups(editor.value.item_groups)

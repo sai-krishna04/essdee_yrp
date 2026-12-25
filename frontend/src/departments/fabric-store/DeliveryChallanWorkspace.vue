@@ -263,7 +263,7 @@ import StockItemMatrix from "../../components/stock/StockItemMatrix.vue"
 import { formatDisplayByFieldtype } from "../../utils/dateFormat.js"
 import { attributeDisplay } from "../../utils/attributeDisplay.js"
 import { withNewDocumentDefaults } from "../../utils/newDocumentDefaults.js"
-import { getDefaultFromSupplier } from "../../utils/supplierPreference.js"
+import { getDefaultFromSupplier, resolveDcFromLocation } from "../../utils/supplierPreference.js"
 import { hasDocumentDisplayValue, plainTextFromHtml } from "../../utils/documentValues.js"
 import DeliveryChallanReturnPanel from "./DeliveryChallanReturnPanel.vue"
 import FabricDocumentWorkspace from "./FabricDocumentWorkspace.vue"
@@ -597,8 +597,20 @@ function applyWorkspace(nextWorkspace) {
 		const defaults = currentPostingDefaults()
 		if (!form.posting_date) form.posting_date = defaults.date
 		if (!form.posting_time) form.posting_time = defaults.time
+		const initialFromLocation = form.from_location || ""
 		Object.assign(form, withNewDocumentDefaults(form, knownFieldDefaults(props.newDefaults)))
-		if (!form.from_location) form.from_location = getDefaultFromSupplier()
+		const resolvedFromLocation = resolveDcFromLocation({
+			currentFromLocation: form.from_location,
+			workOrderDeliveryLocation: workspace.value.source_defaults?.from_location,
+			receiverSupplier: form.supplier,
+			userDefaultFromSupplier: getDefaultFromSupplier(),
+		})
+		if (resolvedFromLocation !== (form.from_location || "")) {
+			form.from_location = resolvedFromLocation
+		}
+		if (form.from_location && form.from_location !== initialFromLocation) {
+			for (const field of Object.values(locationAutofills.from_location.targets)) form[field] = ""
+		}
 	}
 	forgetAutofill(form)
 	for (const [trigger, { targets }] of Object.entries(locationAutofills)) {

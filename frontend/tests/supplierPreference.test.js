@@ -5,10 +5,13 @@ import test from "node:test"
 import {
 	applySupplierPreferenceFilters,
 	filterSupplierPreferenceRows,
+	getAllowedSuppliersForField,
 	getDefaultFromSupplier,
 	getPreferredToSuppliers,
 	getUserMappedSuppliers,
+	isDeliveryLocationField,
 	isToSupplierField,
+	resolveDcFromLocation,
 } from "../src/utils/supplierPreference.js"
 
 const BOOT_WITH_PREFS = {
@@ -30,6 +33,59 @@ test("getUserMappedSuppliers and getDefaultFromSupplier read Supplier Users mapp
 	assert.equal(getDefaultFromSupplier(boot), "Seed Cutting Unit")
 	assert.deepEqual(getUserMappedSuppliers({}), [])
 	assert.equal(getDefaultFromSupplier({}), "")
+})
+
+test("resolveDcFromLocation uses Work Order delivery_location when receiver is the user's own unit", () => {
+	// ironuser (Chengapalli Ironing Unit) opening Create DC on Ironing WO from Chengapalli Cutting Unit
+	assert.equal(
+		resolveDcFromLocation({
+			currentFromLocation: "",
+			workOrderDeliveryLocation: "Chengapalli Cutting Unit",
+			receiverSupplier: "Chengapalli Ironing Unit",
+			userDefaultFromSupplier: "Chengapalli Ironing Unit",
+		}),
+		"Chengapalli Cutting Unit",
+	)
+	// Even if a blank DC previously defaulted from_location to Ironing Unit before picking the Ironing WO
+	assert.equal(
+		resolveDcFromLocation({
+			currentFromLocation: "Chengapalli Ironing Unit",
+			workOrderDeliveryLocation: "Chengapalli Cutting Unit",
+			receiverSupplier: "Chengapalli Ironing Unit",
+			userDefaultFromSupplier: "Chengapalli Ironing Unit",
+		}),
+		"Chengapalli Cutting Unit",
+	)
+	// Standalone blank DC (no WO yet) defaults to user's own unit
+	assert.equal(
+		resolveDcFromLocation({
+			currentFromLocation: "",
+			workOrderDeliveryLocation: "",
+			receiverSupplier: "",
+			userDefaultFromSupplier: "Chengapalli Ironing Unit",
+		}),
+		"Chengapalli Ironing Unit",
+	)
+	// WO without delivery_location falls back to user's unit only when different from receiver
+	assert.equal(
+		resolveDcFromLocation({
+			currentFromLocation: "",
+			workOrderDeliveryLocation: "",
+			receiverSupplier: "Chengapalli Stitching Unit",
+			userDefaultFromSupplier: "Chengapalli Cutting Unit",
+		}),
+		"Chengapalli Cutting Unit",
+	)
+	// Never autofill sender == receiver
+	assert.equal(
+		resolveDcFromLocation({
+			currentFromLocation: "",
+			workOrderDeliveryLocation: "",
+			receiverSupplier: "Chengapalli Ironing Unit",
+			userDefaultFromSupplier: "Chengapalli Ironing Unit",
+		}),
+		"",
+	)
 })
 
 test("isToSupplierField matches To Supplier, Delivery Location and mapped fieldnames only", () => {
@@ -103,6 +159,30 @@ test("filterSupplierPreferenceRows narrows custom searchHandler results for To S
 	)
 })
 
+test("Delivery Location fields include the user's own mapped supplier alongside preferred suppliers", () => {
+	const boot = {
+		essdee_yrp_supplier_preferences: { Supplier: ["Seed Knitting Works", "Seed Dyeing House"] },
+		essdee_yrp_user_suppliers: ["Chengapalli Compacting Unit"],
+	}
+	assert.equal(isDeliveryLocationField({ doctype: "Supplier", fieldname: "delivery_location" }), true)
+	assert.equal(isDeliveryLocationField({ doctype: "Supplier", fieldname: "default_delivery_location" }), true)
+	assert.equal(isDeliveryLocationField({ doctype: "Supplier", label: "Delivery Location *" }), true)
+	assert.equal(isDeliveryLocationField({ doctype: "Supplier", fieldname: "to_supplier", label: "To Supplier" }), false)
+
+	assert.deepEqual(
+		getAllowedSuppliersForField({ doctype: "Supplier", fieldname: "delivery_location" }, boot),
+		["Seed Knitting Works", "Seed Dyeing House", "Chengapalli Compacting Unit"],
+	)
+	assert.deepEqual(
+		getAllowedSuppliersForField({ doctype: "Supplier", fieldname: "to_supplier" }, boot),
+		["Seed Knitting Works", "Seed Dyeing House"],
+	)
+	assert.deepEqual(
+		applySupplierPreferenceFilters({}, { doctype: "Supplier", fieldname: "delivery_location" }, boot),
+		{ name: ["in", ["Seed Knitting Works", "Seed Dyeing House", "Chengapalli Compacting Unit"]] },
+	)
+})
+
 test("LinkField and LinkMultiSelectField wire supplier preference helpers into link search", () => {
 	const linkSource = readFileSync(new URL("../src/components/common/LinkField.vue", import.meta.url), "utf8")
 	assert.match(linkSource, /applySupplierPreferenceFilters/)
@@ -141,12 +221,21 @@ test("LinkField and LinkMultiSelectField wire supplier preference helpers into l
 		assert.match(reportSource, /apply-supplier-preference/, rel)
 	}
 
+	const woSource = readFileSync(new URL("../src/departments/fabric-store/WorkOrderEditor.vue", import.meta.url), "utf8")
+	assert.match(woSource, /defaultDeliveryLocation = delivery_location \|\| getDefaultFromSupplier\(\)/)
+	assert.doesNotMatch(woSource, /defaultSupplier = supplier \|\| getDefaultFromSupplier\(\)/)
+
+	const bulkWoSource = readFileSync(new URL("../src/departments/bulk-work-order/BulkWorkOrderEditorPage.vue", import.meta.url), "utf8")
+	assert.match(bulkWoSource, /!form\.source_location/)
+	assert.match(bulkWoSource, /changeSource\(mapped\)/)
+
 	for (const rel of [
-		"../src/departments/fabric-store/WorkOrderEditor.vue",
-		"../src/departments/bulk-work-order/BulkWorkOrderEditorPage.vue",
+		"../src/departments/fabric-store/PurchaseOrderEditor.vue",
+		"../src/departments/fabric-store/GoodsReceivedNoteWorkspace.vue",
+		"../src/departments/cutting/simple/SimpleGoodsReceivedNoteWorkspace.vue",
 		"../src/departments/cutting/simple/SimpleAddLotDialog.vue",
 	]) {
-		const woSource = readFileSync(new URL(rel, import.meta.url), "utf8")
-		assert.match(woSource, /getDefaultFromSupplier/)
+		const source = readFileSync(new URL(rel, import.meta.url), "utf8")
+		assert.match(source, /getDefaultFromSupplier/, rel)
 	}
 })
