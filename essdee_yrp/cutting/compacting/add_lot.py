@@ -13,8 +13,9 @@ from essdee_yrp.cutting.simple.config import (
 	is_cutting_work_order,
 )
 from essdee_yrp.cutting.simple.secondary_uom import (
-	apply_managed_secondary_to_row,
+	apply_secondary_to_row,
 	get_managed_secondary_rule,
+	get_secondary_rule,
 )
 from essdee_yrp.garment_work_order import (
 	_validated_demands,
@@ -71,11 +72,12 @@ def get_compacting_lot_deliverables(lot):
 	deliverables, _receivables = calculate_garment_process_rows(
 		ipd, lot_doc, get_cutting_process(lot_doc.production_detail), demands
 	)
-	return get_popup_rows(deliverables)
+	return get_popup_rows(deliverables, include_optional_secondary=True)
 
 
-def get_popup_rows(rows):
+def get_popup_rows(rows, *, include_optional_secondary=False):
 	"""Calculated process rows as popup rows: the item, its attribute values and the quantity."""
+	rule_fn = get_secondary_rule if include_optional_secondary else get_managed_secondary_rule
 	return [
 		{
 			"item_variant": row["item_variant"],
@@ -84,7 +86,7 @@ def get_popup_rows(rows):
 			"set_combination": _canonical_json(row.get("set_combination")),
 			"required_qty": flt(row["qty"], 3),
 			"uom": row.get("uom"),
-			"secondary_uoms": get_managed_secondary_rule(row["item_variant"]),
+			"secondary_uoms": rule_fn(row["item_variant"]),
 		}
 		for row in rows
 	]
@@ -189,7 +191,7 @@ def make_delivery_challan(work_order, from_location, quantities, secondary_quant
 		qty = unmatched.pop(key, 0)
 		row["qty"] = row["delivered_quantity"] = qty
 		if qty > 0 and key in secondary_map:
-			apply_managed_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
+			apply_secondary_to_row(row, secondary_map[key], row.get("item_variant"))
 	if any(unmatched.values()):
 		frappe.throw(_("The lot's deliverables changed. Close the popup and add the lot again."))
 	location = get_single_location_options(supplier=from_location)

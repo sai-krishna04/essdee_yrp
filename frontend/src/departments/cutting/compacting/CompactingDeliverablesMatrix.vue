@@ -22,7 +22,7 @@
 							<td class="erp-number"><InputNumber v-model="row.qty" :min="0" :max-fraction-digits="3" :use-grouping="false" input-class="simple-number-input" :aria-label="`DC quantity of ${row.item_variant}`" /></td>
 							<td v-if="sectionHasSecondary(section)" class="erp-number compacting-matrix__secondary">
 								<SecondaryQtyInputs
-									v-if="hasManagedSecondary(row)"
+									v-if="hasSecondary(row)"
 									:cell="row"
 									:item-rule="row.secondary_uoms"
 									:require-mandatory="Number(row.qty) > 0"
@@ -50,9 +50,9 @@ import { deliverableSections } from "./compacting.js"
 
 const props = defineProps({ rows: { type: Array, default: () => [] } })
 const sections = computed(() => deliverableSections(props.rows))
-const hasManagedSecondary = (row) => Boolean(row?.secondary_uoms?.mandatory?.length)
-const sectionHasSecondary = (section) => (section.rows || []).some(hasManagedSecondary)
-const sectionSecondaryHeading = (section) => secondaryQtyLabel((section.rows || []).flatMap((row) => (hasManagedSecondary(row) ? row.secondary_uoms.mandatory : [])))
+const hasSecondary = (row) => Boolean(row?.secondary_uoms?.uoms?.length)
+const sectionHasSecondary = (section) => (section.rows || []).some(hasSecondary)
+const sectionSecondaryHeading = (section) => secondaryQtyLabel((section.rows || []).flatMap((row) => (hasSecondary(row) ? row.secondary_uoms.uoms : [])))
 </script>
 
 <style scoped>

@@ -232,6 +232,25 @@ class TestCompactingRules(UnitTestCase):
 		self.assertEqual(save_dc.call_args.kwargs["submit"], False)
 		self.assertEqual(dc_rows[0]["delivered_quantity"], 12.5)
 
+	def test_compacting_popup_and_dc_support_optional_default_secondary_uom(self):
+		from essdee_yrp.cutting.simple import secondary_uom
+		from essdee_yrp.secondary_uom.rule import SecondaryUOMs
+
+		optional_rule = SecondaryUOMs([{"uom": "Roll", "is_default": 1, "is_mandatory": 0}])
+		with patch.object(secondary_uom, "get_variant_secondary_uoms", return_value=optional_rule):
+			self.assertEqual(
+				secondary_uom.get_secondary_rule("RGB 30s Single Jersey-24 Dia-Red"),
+				{"uoms": ["Roll"], "mandatory": [], "default": "Roll", "primary": "Roll"},
+			)
+			self.assertIsNone(secondary_uom.get_managed_secondary_rule("RGB 30s Single Jersey-24 Dia-Red"))
+			row = {"item_variant": "RGB 30s Single Jersey-24 Dia-Red"}
+			entries = secondary_uom.apply_secondary_to_row(
+				row, [{"uom": "Roll", "qty": 2}], "RGB 30s Single Jersey-24 Dia-Red"
+			)
+			self.assertEqual(entries, [{"uom": "Roll", "qty": 2.0}])
+			self.assertEqual(row["secondary_uom"], "Roll")
+			self.assertEqual(row["secondary_qty"], 2.0)
+
 
 class _Pending(EssdeeWorkOrder):
 	"""A bare Work Order stand-in holding only the Process Cost Pending flag."""

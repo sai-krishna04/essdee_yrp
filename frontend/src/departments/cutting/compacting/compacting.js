@@ -11,10 +11,10 @@ export function canSaveCompactingLot(lot, fromLocation, supplier, rows) {
 	return Boolean(lot && fromLocation && supplier) && quantities.some((qty) => qty > 0) && quantities.every((qty) => qty >= 0)
 }
 
-/** Server payload: each deliverable's key, entered quantity and any Manage Stock secondary quantities. */
+/** Server payload: each deliverable's key, entered quantity and any configured secondary quantities. */
 export function quantityPayload(rows) {
 	return (rows || []).map((row) => {
-		const secondary = row?.secondary_uoms?.mandatory?.length && hasSecondaryQuantity(row)
+		const secondary = row?.secondary_uoms?.uoms?.length && hasSecondaryQuantity(row)
 			? secondaryEntries(row, row.secondary_uoms)
 			: undefined
 		return {

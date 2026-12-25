@@ -30,6 +30,18 @@ test("the payload sends each deliverable key with its quantity, blanks as 0", ()
 	])
 })
 
+test("the payload includes optional Default secondary UOM quantities when entered", () => {
+	const optionalRule = { uoms: ["Roll"], mandatory: [], default: "Roll", primary: "Roll" }
+	const rows = [
+		{ ...ROWS[0], qty: 15, secondary_uoms: optionalRule, secondary_quantities: [{ uom: "Roll", qty: 2 }] },
+		{ ...ROWS[1], qty: 10, secondary_uoms: optionalRule, secondary_quantities: [{ uom: "Roll", qty: 0 }] },
+	]
+	assert.deepEqual(quantityPayload(rows), [
+		{ item_variant: "Jersey-20", set_combination: "{}", qty: 15, secondary_quantities: [{ uom: "Roll", qty: 2 }] },
+		{ item_variant: "Jersey-22", set_combination: "{}", qty: 10 },
+	])
+})
+
 test("the toast names the Work Order, DC and lot", () => {
 	assert.equal(createdDetail({ lot: "LOT-1", work_order: "WO-1", delivery_challan: "DC-1" }), "Work Order WO-1 and DC DC-1 created for Lot LOT-1.")
 })

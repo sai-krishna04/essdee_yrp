@@ -87,6 +87,36 @@ def extract_managed_secondary_entries(raw_entries, item_variant):
 	return [entry for entry in normalized if flt(entry.get("qty")) > 0]
 
 
+def get_secondary_rule(item_variant):
+	"""Secondary UOM rule dict when `item_variant` has any Secondary UOM (Manage Stock or optional Default), else None."""
+	if not item_variant:
+		return None
+	rule = get_variant_secondary_uoms(item_variant)
+	if not rule or not rule.uoms:
+		return None
+	return rule.as_dict()
+
+
+def extract_secondary_entries(raw_entries, item_variant):
+	"""Parse and normalize browser-sent secondary quantities for any configured Secondary UOM (Manage Stock or Default)."""
+	if not item_variant or not raw_entries:
+		return []
+	rule = get_variant_secondary_uoms(item_variant)
+	if not rule or not rule.uoms:
+		return []
+	cleaned = frappe.parse_json(clean_secondary_quantities(raw_entries))
+	normalized = normalize_secondary_quantities(cleaned, rule)
+	return [entry for entry in normalized if flt(entry.get("qty")) > 0]
+
+
+def apply_secondary_to_row(row, raw_entries, item_variant):
+	"""Write configured secondary quantities (Manage Stock or optional Default) onto a transaction row dict when entered."""
+	entries = extract_secondary_entries(raw_entries, item_variant)
+	if entries:
+		set_secondary_quantities(row, entries)
+	return entries
+
+
 def apply_managed_secondary_to_row(row, raw_entries, item_variant):
 	"""Write Manage Stock secondary quantities onto a transaction row dict when entered."""
 	entries = extract_managed_secondary_entries(raw_entries, item_variant)
