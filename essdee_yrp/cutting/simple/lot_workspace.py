@@ -8,6 +8,7 @@ from yrp.yrp.doctype.yrp_item_production_detail.yrp_item_production_detail impor
 from essdee_yrp.cutting.simple import entries as entry_rows
 from essdee_yrp.cutting.simple import summary
 from essdee_yrp.cutting.simple.config import (
+	SIMPLE_CUTTING_WO_FIELD,
 	as_system_user,
 	check_simple_user,
 	get_simple_work_order,
@@ -158,7 +159,10 @@ def get_simple_work_orders(search=None):
 	)
 	drafts = get_unit_work_orders({"docstatus": 0})
 	rows = get_unit_work_orders()
-	rows += get_stitching_work_orders({row.lot for row in rows})
+	lots = {row.lot for row in rows}
+	rows += get_stitching_work_orders(lots)
+	rows += get_downstream_simple_work_orders(lots)
+	rows += get_user_mapped_supplier_work_orders()
 	by_name = {row.name: row for row in drafts + rows}
 	ordered = sorted(by_name.values(), key=lambda row: (row.creation, row.name), reverse=True)
 	if needle:
@@ -208,6 +212,64 @@ def get_stitching_work_orders(lots, filters=None):
 		if row.process_name
 		== frappe.get_cached_value("YRP Item Production Detail", row.production_detail, "stiching_process")
 	]
+
+
+def _simple_work_order_list_fields():
+	return [
+		"name",
+		"lot",
+		"item",
+		"supplier",
+		"supplier_name",
+		"open_status",
+		"production_detail",
+		"process_name",
+		"creation",
+		"total_quantity",
+		"docstatus",
+		"no_stock_reduce",
+	]
+
+
+def get_downstream_simple_work_orders(lots):
+	"""Draft and submitted Simple Cutting process Work Orders (e.g. Ironing, Packing) for the unit's lots."""
+	if not lots or not frappe.db.has_column("YRP Work Order", SIMPLE_CUTTING_WO_FIELD):
+		return []
+	return frappe.get_all(
+		"YRP Work Order",
+		filters={
+			"docstatus": ["<", 2],
+			"lot": ["in", list(lots)],
+			SIMPLE_CUTTING_WO_FIELD: 1,
+			PROCESS_COST_PENDING_FIELD: 0,
+		},
+		fields=_simple_work_order_list_fields(),
+		order_by="creation desc",
+	)
+
+
+def get_user_mapped_supplier_work_orders(user=None):
+	"""Draft and submitted Work Orders assigned to suppliers mapped to this user in Supplier Users."""
+	if not frappe.db.exists("DocType", "SD YRP Supplier User"):
+		return []
+	suppliers = frappe.get_all(
+		"SD YRP Supplier User",
+		filters={"user": user or frappe.session.user, "parenttype": "Supplier"},
+		pluck="parent",
+		distinct=True,
+	)
+	if not suppliers:
+		return []
+	return frappe.get_all(
+		"YRP Work Order",
+		filters={
+			"docstatus": ["<", 2],
+			"supplier": ["in", suppliers],
+			PROCESS_COST_PENDING_FIELD: 0,
+		},
+		fields=_simple_work_order_list_fields(),
+		order_by="creation desc",
+	)
 
 
 @frappe.whitelist()

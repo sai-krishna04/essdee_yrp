@@ -27,6 +27,45 @@ class TestProcessQuantities(UnitTestCase):
 			rows = pwo.get_uncommitted_cut_quantities(lot, "Stitching")
 		self.assertEqual(rows, [{"source_row": "R1", "qty": 6}])
 
+	def test_simple_work_orders_includes_downstream_and_mapped_supplier_work_orders(self):
+		from datetime import datetime
+
+		cut_wo = frappe._dict(
+			name="WO-CUT-1",
+			lot="DEMO-LOT-001",
+			item="RGB Tee",
+			process_name="Cutting",
+			supplier="Chengapalli Cutting Unit",
+			supplier_name="Chengapalli Cutting Unit",
+			open_status="Open",
+			total_quantity=408,
+			docstatus=1,
+			creation=datetime(2026, 12, 25, 12, 0, 0),
+		)
+		iron_wo = frappe._dict(
+			name="WO-IRON-1",
+			lot="DEMO-LOT-001",
+			item="RGB Tee",
+			process_name="Ironing",
+			supplier="Chengapalli Ironing Unit",
+			supplier_name="Chengapalli Ironing Unit",
+			open_status="Open",
+			total_quantity=408,
+			docstatus=1,
+			creation=datetime(2026, 12, 25, 14, 0, 0),
+		)
+		with (
+			patch.object(lot_workspace, "check_simple_user"),
+			patch.object(lot_workspace, "get_unit_work_orders", side_effect=[[], [cut_wo]]),
+			patch.object(lot_workspace, "get_stitching_work_orders", return_value=[]),
+			patch.object(lot_workspace, "get_downstream_simple_work_orders", return_value=[iron_wo]),
+			patch.object(lot_workspace, "get_user_mapped_supplier_work_orders", return_value=[iron_wo]),
+			patch.object(lot_workspace, "get_user_units", return_value=[]),
+		):
+			result = lot_workspace.get_simple_work_orders()
+
+		self.assertEqual([row["name"] for row in result["work_orders"]], ["WO-IRON-1", "WO-CUT-1"])
+
 	def test_save_checks_rate_date_and_suppliers(self):
 		with (
 			patch.object(pwo, "check_simple_user"),
