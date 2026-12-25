@@ -93,6 +93,7 @@
 									label="Sewing Unit"
 									placeholder="All Units"
 									:filters="{ is_company_location: 1 }"
+									apply-supplier-preference
 									:show-open-button="false"
 									show-clear
 									@update:model-value="loadReport"

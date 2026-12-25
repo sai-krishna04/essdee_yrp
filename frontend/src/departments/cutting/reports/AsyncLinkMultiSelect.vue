@@ -36,6 +36,7 @@ import { computed, nextTick, ref, watch } from "vue"
 import { handleAutocompleteKey, withAutocompleteCompositionGuard } from "../../../components/common/autocompleteKeys.js"
 import { searchLink } from "../../../api/frappe.js"
 import { formatDatesInText } from "../../../utils/dateFormat.js"
+import { applySupplierPreferenceFilters, filterSupplierPreferenceRows } from "../../../utils/supplierPreference.js"
 
 const AutoComplete = withAutocompleteCompositionGuard(PrimeAutoComplete)
 
@@ -48,6 +49,7 @@ const props = defineProps({
 	filters: { type: Object, default: () => ({}) },
 	disabled: { type: Boolean, default: false },
 	allowVariants: { type: Boolean, default: false },
+	applySupplierPreference: { type: Boolean, default: false },
 })
 const emit = defineEmits(["update:modelValue"])
 
@@ -85,7 +87,17 @@ async function complete(event) {
 	const request = ++sequence
 	try {
 		const allowVariants = props.allowVariants || /variant/i.test(props.label)
-		const rows = await searchLink(props.doctype, event.query || "", props.filters, 20, false, { allowVariants })
+		const preferenceMeta = {
+			doctype: props.doctype,
+			label: props.label,
+			placeholder: props.placeholder,
+			applySupplierPreference: props.applySupplierPreference,
+		}
+		const filters = applySupplierPreferenceFilters(props.filters, preferenceMeta)
+		const rows = filterSupplierPreferenceRows(
+			await searchLink(props.doctype, event.query || "", filters, 20, false, { allowVariants }),
+			preferenceMeta,
+		)
 		if (request !== sequence) return
 		const chosen = new Set(selected.value.map((row) => row.name))
 		suggestions.value = (rows || [])

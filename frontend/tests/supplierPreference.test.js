@@ -114,6 +114,33 @@ test("LinkField and LinkMultiSelectField wire supplier preference helpers into l
 	assert.match(multiSource, /filterSupplierPreferenceRows/)
 	assert.match(multiSource, /applySupplierPreference:\s*\{\s*type:\s*Boolean/)
 
+	const pickerSource = readFileSync(new URL("../src/components/common/LinkMultiPickerField.vue", import.meta.url), "utf8")
+	assert.match(pickerSource, /applySupplierPreferenceFilters/)
+	assert.match(pickerSource, /filterSupplierPreferenceRows/)
+	assert.match(pickerSource, /applySupplierPreference:\s*\{\s*type:\s*Boolean/)
+
+	const asyncSource = readFileSync(new URL("../src/departments/cutting/reports/AsyncLinkMultiSelect.vue", import.meta.url), "utf8")
+	assert.match(asyncSource, /applySupplierPreferenceFilters/)
+	assert.match(asyncSource, /filterSupplierPreferenceRows/)
+	assert.match(asyncSource, /applySupplierPreference:\s*\{\s*type:\s*Boolean/)
+
+	for (const rel of [
+		"../src/departments/cutting/simple/SimpleStockBalanceReport.vue",
+		"../src/departments/cutting/simple/SimpleCutterSalaryReport.vue",
+		"../src/departments/cutting/simple/SimpleProcessPendingReport.vue",
+		"../src/components/reports/DeskBackedReport.vue",
+		"../src/departments/cut-panel-store/CutBundleBalanceReport.vue",
+		"../src/departments/planning/reports/InhouseQuantityReport.vue",
+		"../src/departments/planning/reports/WorkOrderReport.vue",
+		"../src/departments/planning/reports/SupplierPendingReport.vue",
+		"../src/departments/planning/reports/WorkOrderPendingReport.vue",
+		"../src/departments/planning/reports/WorkOrderBulkClose.vue",
+		"../src/departments/ie/IeReports.vue",
+	]) {
+		const reportSource = readFileSync(new URL(rel, import.meta.url), "utf8")
+		assert.match(reportSource, /apply-supplier-preference/, rel)
+	}
+
 	for (const rel of [
 		"../src/departments/fabric-store/WorkOrderEditor.vue",
 		"../src/departments/bulk-work-order/BulkWorkOrderEditorPage.vue",

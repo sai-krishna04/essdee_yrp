@@ -7,7 +7,7 @@
 				<AsyncLinkMultiSelect v-model="filters.item" doctype="Item" label="Items" :filters="{ has_variants: 1 }" />
 				<AsyncLinkMultiSelect v-model="filters.item_variant" doctype="Item" label="Item Variants" :filters="{ variant_of: ['is', 'set'] }" />
 				<AsyncLinkMultiSelect v-model="filters.process" doctype="YRP Process" label="Processes" />
-				<AsyncLinkMultiSelect v-model="filters.supplier" doctype="Supplier" label="Suppliers" />
+				<AsyncLinkMultiSelect v-model="filters.supplier" doctype="Supplier" label="Suppliers" apply-supplier-preference />
 				<DateField v-model="filters.from_date" label="From Date" show-clear /><DateField v-model="filters.to_date" label="To Date" show-clear />
 				<label class="common-field"><span class="erp-field-label">Status</span><Select v-model="filters.status" :options="['', 'Open', 'Close Request', 'Close']" aria-label="Status" fluid /></label>
 				<small v-if="hint" class="erp-help-text" role="status">{{ hint }}</small>

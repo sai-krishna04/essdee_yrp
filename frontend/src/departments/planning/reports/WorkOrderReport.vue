@@ -5,7 +5,7 @@
 				<label class="common-field"><span class="erp-field-label">Based on</span><Select v-model="filters.based_on" :options="['Date', 'WO Status']" aria-label="Based on" fluid /></label>
 				<template v-if="filters.based_on === 'Date'"><DateField v-model="filters.from_date" label="From Date" required show-clear /><DateField v-model="filters.to_date" label="To Date" required show-clear /></template>
 				<label v-else class="common-field"><span class="erp-field-label">WO Status</span><Select v-model="filters.status" :options="['', 'Open', 'Close']" aria-label="WO Status" fluid /></label>
-				<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" :show-open-button="false" show-clear />
+				<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" apply-supplier-preference :show-open-button="false" show-clear />
 				<LinkField v-model="filters.process_name" doctype="YRP Process" label="Process" :show-open-button="false" show-clear />
 				<LinkField v-model="filters.item" doctype="Item" label="Item" :show-open-button="false" show-clear />
 				<LinkField v-model="filters.lot" doctype="SD YRP Lot" label="Lot" :show-open-button="false" show-clear />

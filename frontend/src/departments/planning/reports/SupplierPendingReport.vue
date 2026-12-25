@@ -1,7 +1,7 @@
 <template>
 	<ReportShell title="Supplier Pending Report" generate-label="Show Report" :generated="generated" :loading="loading" :error="loadError" :has-results="report.items.length > 0" :generate-disabled="Boolean(hint)" copyable empty-title="No pending quantities were found for the selected Supplier and Process." empty-description="" @generate="load" @reset="reset">
 		<template #filters>
-			<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" required :show-open-button="false" show-clear />
+			<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" required apply-supplier-preference :show-open-button="false" show-clear />
 			<LinkField v-model="filters.process" doctype="YRP Process" label="Process" required :show-open-button="false" show-clear />
 			<small v-if="hint" class="erp-help-text" role="status">{{ hint }}</small>
 		</template>

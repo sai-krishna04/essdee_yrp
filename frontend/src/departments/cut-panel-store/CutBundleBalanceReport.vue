@@ -13,7 +13,7 @@
 	>
 		<template #filters>
 			<LinkField v-model="filters.lot" doctype="SD YRP Lot" label="Lot" placeholder="All lots" :show-open-button="false" show-clear />
-			<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" placeholder="All suppliers" :show-open-button="false" show-clear />
+			<LinkField v-model="filters.supplier" doctype="Supplier" label="Supplier" placeholder="All suppliers" apply-supplier-preference :show-open-button="false" show-clear />
 		</template>
 		<template #status>
 			<ReportRunStatus :state="state" :job="job" :generated-at="generatedAt" :tracking-started-at="trackingStartedAt" :show-generated="isBackgroundResult || reused" :has-linked-columns="hasLinkedColumns" :error="reportError" determinate @rebuild="rebuild" />

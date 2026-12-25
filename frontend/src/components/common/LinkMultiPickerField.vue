@@ -144,6 +144,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId } from "vue"
 
 import { searchLink } from "../../api/frappe.js"
 import { formatDatesInText } from "../../utils/dateFormat.js"
+import { applySupplierPreferenceFilters, filterSupplierPreferenceRows } from "../../utils/supplierPreference.js"
 
 const props = defineProps({
 	modelValue: { type: Array, default: () => [] },
@@ -155,6 +156,7 @@ const props = defineProps({
 	filters: { type: Object, default: () => ({}) },
 	disabled: { type: Boolean, default: false },
 	allowVariants: { type: Boolean, default: false },
+	applySupplierPreference: { type: Boolean, default: false },
 	searchHandler: { type: Function, default: null },
 	pageLength: { type: Number, default: 30 },
 	delay: { type: Number, default: 220 },
@@ -248,9 +250,20 @@ async function search(text = "") {
 	searching.value = true
 	try {
 		const allowVariants = props.allowVariants || /variant/i.test(props.label)
-		const rows = props.searchHandler
-			? await props.searchHandler(text)
-			: await searchLink(props.doctype, text, props.filters, props.pageLength, true, { allowVariants })
+		const preferenceMeta = {
+			doctype: props.doctype,
+			label: props.label,
+			placeholder: props.placeholder,
+			ariaLabel: props.ariaLabel,
+			applySupplierPreference: props.applySupplierPreference,
+		}
+		const filters = applySupplierPreferenceFilters(props.filters, preferenceMeta)
+		const rows = filterSupplierPreferenceRows(
+			props.searchHandler
+				? await props.searchHandler(text)
+				: await searchLink(props.doctype, text, filters, props.pageLength, true, { allowVariants }),
+			preferenceMeta,
+		)
 		if (request !== sequence) return
 		const mapped = (rows || []).map((row) => ({
 			value: row.name,

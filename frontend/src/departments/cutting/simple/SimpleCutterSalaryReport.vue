@@ -19,6 +19,7 @@
 				doctype="Supplier"
 				label="Cutting Unit"
 				placeholder="All units…"
+				apply-supplier-preference
 				:show-open-button="false"
 				show-clear
 			/>

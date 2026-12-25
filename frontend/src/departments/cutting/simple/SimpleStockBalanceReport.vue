@@ -21,6 +21,7 @@
 				doctype="Supplier"
 				label="Supplier Location"
 				placeholder="Select supplier location…"
+				apply-supplier-preference
 				:show-open-button="false"
 				show-clear
 			/>
