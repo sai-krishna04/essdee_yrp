@@ -1,12 +1,14 @@
 <template>
 	<DepartmentPage title="Lot" back-to="/cutting" back-label="Cutting" :show-title="false" flat full-width inline-navigation>
 		<section class="simple-page erp-workspace" aria-label="Simple cutting lots">
-			<InlinePageNavigation title-target="simple-lots-title" />
 			<header class="simple-head">
-				<div>
-					<p class="simple-head__eyebrow">Cutting</p>
-					<h1 id="simple-lots-title">Lot</h1>
-					<p>Lots with a submitted cutting Work Order at a Simple Cutting unit.</p>
+				<div class="simple-head__leading">
+					<InlinePageNavigation title-target="simple-lots-title" />
+					<div>
+						<p class="simple-head__eyebrow">Cutting</p>
+						<h1 id="simple-lots-title">Lot</h1>
+						<p>Lots with a submitted cutting Work Order at a Simple Cutting unit.</p>
+					</div>
 				</div>
 				<Button label="Add Lot" icon="pi pi-plus" size="small" @click="addLotVisible = true" />
 			</header>
@@ -18,14 +20,8 @@
 				<Select v-model="filters.status" :options="statusOptions" placeholder="All statuses" show-clear class="simple-filter-control" aria-label="Filter by status" />
 				<Select v-if="unitOptions.length" v-model="filters.unit" :options="unitOptions" option-label="label" option-value="value" placeholder="All units" show-clear class="simple-filter-control" aria-label="Filter by cutting unit" />
 				<Select v-if="itemOptions.length" v-model="filters.item" :options="itemOptions" placeholder="All items" filter show-clear class="simple-filter-control" aria-label="Filter by item" />
-				<label class="simple-filter-date">
-					<span>From date</span>
-					<input v-model="filters.fromDate" type="date" class="p-inputtext" aria-label="Last entry from date" />
-				</label>
-				<label class="simple-filter-date">
-					<span>To date</span>
-					<input v-model="filters.toDate" type="date" class="p-inputtext" aria-label="Last entry to date" />
-				</label>
+				<DateField v-model="filters.fromDate" class="simple-filter-date" label="From date" aria-label="Last entry from date" show-clear />
+				<DateField v-model="filters.toDate" class="simple-filter-date" label="To date" aria-label="Last entry to date" show-clear />
 				<div class="simple-filter-meta">
 					<span v-if="!loading">{{ filteredLots.length }} of {{ lots.length }} lots</span>
 					<Button v-if="hasActiveFilters" label="Clear" icon="pi pi-filter-slash" severity="secondary" text size="small" @click="clearFilters" />
@@ -67,6 +63,7 @@ import { useRoute, useRouter } from "vue-router"
 
 import { getSimpleLots } from "../../../api/simpleCutting.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
+import DateField from "../../../components/common/DateField.vue"
 import InlinePageNavigation from "../../../components/navigation/InlinePageNavigation.vue"
 import ListPageSkeleton from "../../../components/common/ListPageSkeleton.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"

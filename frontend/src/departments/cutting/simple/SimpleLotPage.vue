@@ -1,15 +1,18 @@
 <template>
 	<DepartmentPage title="Lot" back-to="/cutting/simple-lots" back-label="Lots" :show-title="false" flat full-width inline-navigation>
 		<section class="simple-page erp-workspace" aria-label="Simple cutting lot">
-			<InlinePageNavigation show-document-navigation doctype="SD YRP Lot" navigation-scope="simple_lots" :current-name="lot?.lot || String(route.params.lot || '')" document-label="Lot" title-target="simple-lot-title" />
+			<InlinePageNavigation v-if="!lot" show-document-navigation doctype="SD YRP Lot" navigation-scope="simple_lots" :current-name="String(route.params.lot || '')" document-label="Lot" title-target="simple-lot-title" />
 			<ListPageSkeleton v-if="loading && !lot" />
 			<WorkspaceLoadError v-else-if="error && !lot" :message="error" :loading="loading" @retry="load" />
 			<template v-else-if="lot">
 				<header class="simple-head">
-					<div>
-						<p class="simple-head__eyebrow">Cutting · Lot</p>
-						<h1 id="simple-lot-title">{{ lot.lot }}</h1>
-						<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
+					<div class="simple-head__leading">
+						<InlinePageNavigation show-document-navigation doctype="SD YRP Lot" navigation-scope="simple_lots" :current-name="lot.lot" document-label="Lot" title-target="simple-lot-title" />
+						<div>
+							<p class="simple-head__eyebrow">Cutting · Lot</p>
+							<h1 id="simple-lot-title">{{ lot.lot }}</h1>
+							<p>{{ lot.item }}<template v-if="lot.production_detail"> · <code>{{ lot.production_detail }}</code></template></p>
+						</div>
 					</div>
 					<div class="simple-head__actions">
 						<Button v-if="permissions.can_create_work_order" label="Create Work Order" icon="pi pi-plus" size="small" @click="createVisible = true" />

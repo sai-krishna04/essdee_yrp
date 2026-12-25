@@ -1,12 +1,14 @@
 <template>
 	<DepartmentPage title="Work Order" back-to="/cutting" back-label="Cutting" :show-title="false" flat full-width inline-navigation>
 		<section class="simple-page erp-workspace" aria-label="Cutting work orders">
-			<InlinePageNavigation title-target="simple-work-orders-title" />
 			<header class="simple-head">
-				<div>
-					<p class="simple-head__eyebrow">Cutting</p>
-					<h1 id="simple-work-orders-title">Work Order</h1>
-					<p>Simple Cutting units<template v-if="unitNames"> ({{ unitNames }})</template>.</p>
+				<div class="simple-head__leading">
+					<InlinePageNavigation title-target="simple-work-orders-title" />
+					<div>
+						<p class="simple-head__eyebrow">Cutting</p>
+						<h1 id="simple-work-orders-title">Work Order</h1>
+						<p>Simple Cutting units<template v-if="unitNames"> ({{ unitNames }})</template>.</p>
+					</div>
 				</div>
 				<Button label="New Work Order" icon="pi pi-plus" size="small" @click="newWorkOrder" />
 			</header>
@@ -18,14 +20,8 @@
 				<Select v-if="processOptions.length" v-model="filters.process" :options="processOptions" placeholder="All processes" show-clear class="simple-filter-control" aria-label="Filter by process" />
 				<Select v-if="supplierOptions.length" v-model="filters.supplier" :options="supplierOptions" option-label="label" option-value="value" placeholder="All suppliers" filter show-clear class="simple-filter-control" aria-label="Filter by supplier" />
 				<Select v-if="statusOptions.length" v-model="filters.status" :options="statusOptions" placeholder="All statuses" show-clear class="simple-filter-control" aria-label="Filter by status" />
-				<label class="simple-filter-date">
-					<span>From date</span>
-					<input v-model="filters.fromDate" type="date" class="p-inputtext" aria-label="WO from date" />
-				</label>
-				<label class="simple-filter-date">
-					<span>To date</span>
-					<input v-model="filters.toDate" type="date" class="p-inputtext" aria-label="WO to date" />
-				</label>
+				<DateField v-model="filters.fromDate" class="simple-filter-date" label="From date" aria-label="WO from date" show-clear />
+				<DateField v-model="filters.toDate" class="simple-filter-date" label="To date" aria-label="WO to date" show-clear />
 				<div class="simple-filter-meta">
 					<span v-if="!loading">{{ filteredWorkOrders.length }} of {{ workOrders.length }} work orders</span>
 					<Button v-if="hasActiveFilters" label="Clear" icon="pi pi-filter-slash" severity="secondary" text size="small" @click="clearFilters" />
@@ -67,6 +63,7 @@ import { useRoute, useRouter } from "vue-router"
 
 import { getSimpleWorkOrders } from "../../../api/simpleCutting.js"
 import DepartmentPage from "../../../components/DepartmentPage.vue"
+import DateField from "../../../components/common/DateField.vue"
 import InlinePageNavigation from "../../../components/navigation/InlinePageNavigation.vue"
 import ListPageSkeleton from "../../../components/common/ListPageSkeleton.vue"
 import WorkspaceLoadError from "../../../components/common/WorkspaceLoadError.vue"
