@@ -21,10 +21,28 @@
 				:update-type="form.update_type"
 				:editor="editor"
 				:read-only="editor.protected_completion"
-				:inline-editable="operation === 'stock_entry' && !editor.protected_completion"
+				:inline-editable="operation === 'stock_entry' && (!editor.protected_completion || isDcCompletion)"
 				:schema-loader="loadSchema"
 				:row-preparer="prepareRow"
 			/>
+
+			<template v-if="isDcCompletion">
+				<Message v-if="dcComparison.summary.hasExtraSecondary" severity="warn" :closable="false">
+					<strong>Extra secondary unit entered — create a second Delivery Challan.</strong>
+					<div>{{ dcComparison.summary.extraSecondaryNotes.join(" · ") }}.</div>
+				</Message>
+				<Message v-else-if="dcComparison.summary.hasShortageSecondary" severity="warn" :closable="false">
+					<strong>Secondary UOM quantity cannot be lowered on weight adjustment.</strong>
+					<div>{{ dcComparison.summary.shortageSecondaryNotes.join(" · ") }}.</div>
+				</Message>
+				<Message v-else-if="dcComparison.summary.hasInvalid" severity="warn" :closable="false">
+					<strong>Actual received quantity must be greater than zero for every item.</strong>
+				</Message>
+				<Message v-else-if="dcComparison.summary.hasPrimaryDifference" severity="info" :closable="false">
+					Weight difference detected (<template v-if="dcComparison.summary.hasPrimaryExcess">+{{ dcComparison.summary.totalExcessQty }} added</template><template v-if="dcComparison.summary.hasPrimaryExcess && dcComparison.summary.hasPrimaryShortage"> · </template><template v-if="dcComparison.summary.hasPrimaryShortage">−{{ dcComparison.summary.totalShortageQty }} reduced</template>): submitting will receive the edited quantity at the same unit rate (secondary UOM unchanged).
+					<div v-if="dcComparison.summary.amountNotes?.length">{{ dcComparison.summary.amountNotes.join(" · ") }}</div>
+				</Message>
+			</template>
 		</div>
 
 		<template #footer>
@@ -41,7 +59,9 @@
 import stockEntryFields from "../../config/fields/stock-entry.js"
 import Button from "primevue/button"
 import Dialog from "primevue/dialog"
+import Message from "primevue/message"
 import Skeleton from "primevue/skeleton"
+import { useToast } from "primevue/usetoast"
 import { computed, reactive, ref, watch } from "vue"
 
 import { getCount } from "../../api/frappe.js"
@@ -51,6 +71,7 @@ import DocumentDeleteButton from "../../components/documents/DocumentDeleteButto
 import DocumentErrorDialog from "../../components/documents/DocumentErrorDialog.vue"
 import DocumentSaveButton from "../../components/documents/DocumentSaveButton.vue"
 import StockItemComposer from "../../components/stock/StockItemComposer.vue"
+import { compareDcCompletionGroups, extractDcReceiptRows } from "./dcWeightExcess.js"
 import { hasRequiredSecondaryQuantity, secondaryRule } from "../../engine/stock/secondaryQuantities.js"
 import { mapFieldError, requiredFieldErrors } from "../../utils/fieldErrors.js"
 import { useActionConfirmation } from "../../utils/useActionConfirmation.js"
@@ -71,6 +92,7 @@ const props = defineProps({
 })
 const emit = defineEmits(["update:visible", "changed"])
 const confirmAction = useActionConfirmation()
+const toast = useToast()
 
 const labels = { stock_entry: "Stock Entry", stock_reconciliation: "Stock Reconciliation", stock_update: "Stock Update", lot_transfer: "Lot Transfer" }
 const loading = ref(false)
@@ -82,6 +104,9 @@ const currentName = ref(props.name)
 const cleanSignature = ref("")
 const editor = ref({ dimensions: [], permissions: {} })
 const itemDetails = ref([])
+const dcBaselineRows = ref([])
+const isDcCompletion = computed(() => Boolean(props.operation === "stock_entry" && form.purpose === "DC Completion" && form.against === "YRP Delivery Challan" && form.against_id))
+const dcComparison = computed(() => (isDcCompletion.value ? compareDcCompletionGroups(dcBaselineRows.value, itemDetails.value) : { rows: [], summary: {} }))
 const form = reactive(emptyForm())
 const signature = computed(() => JSON.stringify({ form, itemDetails: itemDetails.value }))
 const dirty = computed(() => !loading.value && signature.value !== cleanSignature.value)
@@ -144,6 +169,7 @@ async function load(reload = false) {
 		editor.value = (!reload && props.initialEditor) || await getFabricStockOperationEditor(props.operation, { name: currentName.value, sourceContext: props.sourceContext }) || { dimensions: [], permissions: {} }
 		Object.assign(form, editor.value.defaults || {})
 		itemDetails.value = clone(editor.value.item_groups || [])
+		dcBaselineRows.value = extractDcReceiptRows(itemDetails.value, { quantityKey: "qty" })
 		if (!currentName.value && !props.initialEditor && !Object.keys(props.sourceContext || {}).length) await applyNewDefaults()
 		cleanSignature.value = signature.value
 	} catch (reason) { error.value = reason?.message || "Unable to prepare this stock document." }
@@ -212,6 +238,35 @@ async function save(submit) {
 		error.value = "Enter a quantity greater than zero for at least one Item."
 		return
 	}
+	if (submit && isDcCompletion.value) {
+		const { rows, summary } = dcComparison.value
+		if (summary.hasExtraSecondary) {
+			error.value = `Extra secondary unit entered (${summary.extraSecondaryNotes.join(" · ")}). Create a second Delivery Challan for the extra unit.`
+			return
+		}
+		if (summary.hasShortageSecondary) {
+			error.value = `Secondary UOM quantity changed (${summary.shortageSecondaryNotes.join(" · ")}). Weight adjustment only applies when secondary UOM quantity is unchanged.`
+			return
+		}
+		if (rows.some((row) => !(Number(row.actual_qty) > 0))) {
+			error.value = "Enter an actual received quantity greater than zero for every item."
+			return
+		}
+		const saved = await performSave(true)
+		if (saved && summary.hasPrimaryDifference) {
+			toast.add({
+				severity: "success",
+				summary: "Completion submitted with adjusted quantity",
+				detail: summary.amountNotes?.length ? summary.amountNotes.join(" · ") : `Quantity and total value updated for ${form.against_id}.`,
+				life: 5000,
+			})
+		}
+		return
+	}
+	await performSave(submit)
+}
+
+async function performSave(submit) {
 	saving.value = true
 	saveMode.value = submit ? "submit" : "draft"
 	error.value = ""
@@ -222,10 +277,12 @@ async function save(submit) {
 		if (!submit) await load(true)
 		emit("changed", saved)
 		if (submit) emit("update:visible", false)
+		return saved
 	} catch (reason) {
 		const mapped = mapFieldError(reason, headerFields.value, "Unable to save this stock document.")
 		fieldErrors.value = mapped.fields
 		error.value = mapped.message
+		return null
 	}
 	finally { saving.value = false; saveMode.value = "" }
 }

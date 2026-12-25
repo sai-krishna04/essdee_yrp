@@ -116,7 +116,11 @@ def get_row_movements(sle):
 		return [frappe._dict(uom=entry["uom"], qty=0, reconciled_qty=entry["qty"]) for entry in entries]
 	if not flt(sle.qty):
 		return []
-	row_qty = get_row_stock_qty(row) if entries else 0
+	is_dc_completion = (
+		sle.voucher_type == "YRP Stock Entry"
+		and frappe.db.get_value("YRP Stock Entry", sle.voucher_no, "purpose") == "DC Completion"
+	)
+	row_qty = get_row_stock_qty(row) if entries and not is_dc_completion else 0
 	share = abs(flt(sle.qty)) / row_qty if row_qty else 1
 	return [
 		frappe._dict(

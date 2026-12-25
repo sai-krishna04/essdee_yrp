@@ -953,6 +953,15 @@ def save_stock_operation(
 			if not submit:
 				frappe.throw(_("Completion Stock Entries can only be reviewed and submitted here."))
 			frappe.has_permission(doctype, ptype="submit", doc=doc, throw=True)
+			if (
+				doc.get("purpose") == "DC Completion"
+				and doc.get("against") == "YRP Delivery Challan"
+				and doc.get("against_id")
+			):
+				from essdee_yrp.dc_weight_excess import apply_dc_completion_weight_edits
+
+				if apply_dc_completion_weight_edits(doc, item_details):
+					doc.save()
 			doc.submit()
 			return get_document(doctype, doc.name)
 	else:
