@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests import IntegrationTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from essdee_yrp import folding_lot
 from essdee_yrp.setup import MRP_SCHEMA_ROLES
@@ -385,6 +385,118 @@ class TestFoldingGoodsReceivedNoteConsumption(TestFoldingWorkOrder):
 		self.deliver(work_order, 3)
 		with self.assertRaises(frappe.ValidationError):
 			folding_lot.calculate_folding_consumption_plan(self.received_grn(work_order, 4))
+
+
+class TestFoldingConsumptionExcessPercentage(UnitTestCase):
+	def _work_order(self, *, black_consumed=0.0, navy_consumed=0.0, black_pending=0.0, navy_pending=0.0):
+		return frappe._dict(
+			name="YRP-WO-2026-00772",
+			process_name="Washing",
+			lot="FOLD-LOT-1",
+			deliverables=[
+				frappe._dict(
+					name="DELIV-BLACK",
+					item_variant="Yarn 25's OE-Black",
+					qty=65.5,
+					pending_quantity=black_pending,
+					stock_update=black_consumed,
+					uom="Kg",
+					rate=100.0,
+				),
+				frappe._dict(
+					name="DELIV-NAVY",
+					item_variant="Yarn 25's OE-Navy",
+					qty=89.9,
+					pending_quantity=navy_pending,
+					stock_update=navy_consumed,
+					uom="Kg",
+					rate=100.0,
+				),
+			],
+			receivables=[
+				frappe._dict(name="RECV-BLACK", item_variant="Yarn 25's OE-Black", qty=65.5, uom="Kg"),
+				frappe._dict(name="RECV-NAVY", item_variant="Yarn 25's OE-Navy", qty=89.9, uom="Kg"),
+			],
+		)
+
+	def _grn(self, variant, quantity):
+		return frappe._dict(
+			against="YRP Work Order",
+			against_id="YRP-WO-2026-00772",
+			from_warehouse="KKM WASHING UNIT",
+			posting_date="2026-12-28",
+			posting_time="12:00:00",
+			items=[frappe._dict(name="GRNI-1", item_variant=variant, quantity=quantity, uom="Kg")],
+		)
+
+	def _fake_row(self, _grn, _wo, received, source, quantity):
+		return {
+			"goods_received_note_item": received.name,
+			"received_item_variant": received.item_variant,
+			"item_variant": source.item_variant,
+			"quantity": quantity,
+			"stock_qty": quantity,
+			"uom": source.uom,
+			"stock_uom": source.uom,
+			"conversion_factor": 1.0,
+			"work_order_deliverable": source.name,
+			"valuation_rate": 100.0,
+			"dimensions": {"lot": "FOLD-LOT-1"},
+			"set_combination": {},
+		}
+
+	def test_second_grn_within_process_excess_consumes_remaining_delivered_stock(self):
+		# GRN #1 received 68 kg Black (consuming 28.661519 Black + 39.338481 Navy).
+		# GRN #2 receives 93 kg Navy (total 161 kg vs 155.4 kg delivered = +3.60%, within 5% Washing excess).
+		wo = self._work_order(black_consumed=28.661519, navy_consumed=39.338481)
+		grn = self._grn("Yarn 25's OE-Navy", 93.0)
+
+		def fake_cached_value(doctype, name, fieldname):
+			if doctype == "YRP Process" and name == "Washing" and fieldname == "wo_excess_allowed_percentage":
+				return 5.0
+			return 0.0
+
+		with (
+			patch.object(frappe, "get_doc", return_value=wo),
+			patch.object(frappe, "get_cached_value", side_effect=fake_cached_value),
+			patch.object(folding_lot, "get_consumption_row", side_effect=self._fake_row),
+		):
+			plan = folding_lot.calculate_folding_consumption_plan(grn)
+
+		by_deliv = {row["work_order_deliverable"]: row["quantity"] for row in plan}
+		self.assertAlmostEqual(by_deliv["DELIV-BLACK"], 36.838481, places=6)
+		self.assertAlmostEqual(by_deliv["DELIV-NAVY"], 50.561519, places=6)
+		self.assertAlmostEqual(sum(by_deliv.values()), 87.4, places=6)
+
+	def test_receipt_exceeding_process_excess_is_rejected(self):
+		# 68 + 96 = 164 kg > 155.4 * 1.05 (163.17 kg) -> must fail.
+		wo = self._work_order(black_consumed=28.661519, navy_consumed=39.338481)
+		grn = self._grn("Yarn 25's OE-Navy", 96.0)
+
+		def fake_cached_value(doctype, name, fieldname):
+			if doctype == "YRP Process" and name == "Washing" and fieldname == "default_excess":
+				return 5.0
+			return 0.0
+
+		with (
+			patch.object(frappe, "get_doc", return_value=wo),
+			patch.object(frappe, "get_cached_value", side_effect=fake_cached_value),
+			patch.object(folding_lot, "get_consumption_row", side_effect=self._fake_row),
+			self.assertRaisesRegex(frappe.ValidationError, "delivered and not yet consumed"),
+		):
+			folding_lot.calculate_folding_consumption_plan(grn)
+
+	def test_receipt_with_zero_remaining_delivered_stock_is_rejected_even_with_excess(self):
+		wo = self._work_order(black_consumed=65.5, navy_consumed=89.9)
+		grn = self._grn("Yarn 25's OE-Navy", 2.0)
+
+		with (
+			patch.object(frappe, "get_doc", return_value=wo),
+			patch.object(frappe, "get_cached_value", return_value=5.0),
+			patch.object(folding_lot, "get_consumption_row", side_effect=self._fake_row),
+			self.assertRaisesRegex(frappe.ValidationError, "delivered and not yet consumed"),
+		):
+			folding_lot.calculate_folding_consumption_plan(grn)
 
 
 class TestFoldingDocumentDefaults(TestFoldingWorkOrder):
